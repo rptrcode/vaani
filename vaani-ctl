@@ -1,0 +1,144 @@
+#!/usr/bin/env python3
+"""Minimal systemd service controller for vaani.
+
+All configuration, playback, scheduling, and Alexa controls live in the WebUI
+(http://localhost:8169). This helper only manages the systemd user service:
+
+    ./vaani-ctl install     # install unit, enable boot linger, start now
+    ./vaani-ctl uninstall   # stop, disable, and remove unit
+    ./vaani-ctl start       # start service
+    ./vaani-ctl stop        # stop service
+    ./vaani-ctl restart     # restart service
+    ./vaani-ctl status      # show systemd status
+    ./vaani-ctl logs [-f]   # show service journal logs
+"""
+
+from __future__ import annotations
+
+import argparse
+import getpass
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parent
+TEMPLATE_PATH = REPO_ROOT / "systemd" / "vaani.service.tmpl"
+UNIT_NAME = "vaani.service"
+USER_SYSTEMD_DIR = Path.home() / ".config" / "systemd" / "user"
+UNIT_PATH = USER_SYSTEMD_DIR / UNIT_NAME
+
+
+def render_unit(*, host: str = "0.0.0.0", port: int = 8169) -> str:
+    venv_bin = REPO_ROOT / ".venv" / "bin"
+    python_bin = venv_bin / "python"
+    if not python_bin.exists():
+        python_bin = Path(sys.executable)
+        venv_bin = python_bin.parent
+
+    template = TEMPLATE_PATH.read_text(encoding="utf-8")
+    return (
+        template.replace("__REPO_ROOT__", str(REPO_ROOT))
+        .replace("__HOST__", str(host))
+        .replace("__PORT__", str(int(port)))
+        .replace("__VENV_BIN__", str(venv_bin))
+        .replace("__PYTHON_BIN__", str(python_bin))
+    )
+
+
+def _run(cmd: list[str], *, check: bool = True) -> int:
+    res = subprocess.run(cmd, check=False)
+    if check and res.returncode != 0:
+        raise RuntimeError(f"Command failed ({res.returncode}): {' '.join(cmd)}")
+    return res.returncode
+
+
+def cmd_install(args: argparse.Namespace) -> int:
+    config_path = REPO_ROOT / "config.json"
+    example_config = REPO_ROOT / "config.example.json"
+    if not config_path.exists() and example_config.exists():
+        shutil.copyfile(example_config, config_path)
+        print(f"Created initial config from template: {config_path}")
+
+    USER_SYSTEMD_DIR.mkdir(parents=True, exist_ok=True)
+    UNIT_PATH.write_text(render_unit(host=args.host, port=args.port), encoding="utf-8")
+    print(f"Installed unit: {UNIT_PATH}")
+
+    # Enable user lingering so vaani auto-starts on boot before login
+    if shutil.which("loginctl"):
+        user = getpass.getuser()
+        rc = subprocess.run(
+            ["loginctl", "enable-linger", user], check=False
+        ).returncode
+        if rc == 0:
+            print(f"Enabled systemd user linger for '{user}' (auto-starts on boot).")
+        else:
+            print(
+                f"Note: Could not enable linger automatically. Run once: sudo loginctl enable-linger {user}"
+            )
+
+    _run(["systemctl", "--user", "daemon-reload"])
+    _run(["systemctl", "--user", "enable", "--now", UNIT_NAME])
+    print(f"\nvaani is installed, enabled on boot, and running at http://localhost:{args.port}")
+    return 0
+
+
+def cmd_uninstall(_args: argparse.Namespace) -> int:
+    subprocess.run(["systemctl", "--user", "disable", "--now", UNIT_NAME], check=False)
+    if UNIT_PATH.exists():
+        UNIT_PATH.unlink()
+        print(f"Removed unit: {UNIT_PATH}")
+    subprocess.run(["systemctl", "--user", "daemon-reload"], check=False)
+    print("Uninstalled vaani.service.")
+    return 0
+
+
+def cmd_systemctl(action: str) -> int:
+    cmd = ["systemctl", "--user", action, UNIT_NAME]
+    if action == "status":
+        cmd.append("--no-pager")
+        return _run(cmd, check=False)
+    return _run(cmd, check=True)
+
+
+def cmd_logs(args: argparse.Namespace) -> int:
+    cmd = ["journalctl", "--user", "-u", UNIT_NAME, "-n", str(args.lines), "--no-pager"]
+    if args.follow:
+        cmd.append("-f")
+    return _run(cmd, check=False)
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        prog="vaani-ctl",
+        description="Systemd service controller for vaani (configure via WebUI).",
+    )
+    sub = parser.add_subparsers(dest="action", required=True)
+
+    p_inst = sub.add_parser("install", help="Install, enable on boot, and start vaani.service.")
+    p_inst.add_argument("--host", default="0.0.0.0", help="Bind host (default: 0.0.0.0).")
+    p_inst.add_argument("--port", type=int, default=8169, help="Bind port (default: 8169).")
+    p_inst.set_defaults(func=cmd_install)
+
+    p_un = sub.add_parser("uninstall", help="Stop, disable, and remove vaani.service.")
+    p_un.set_defaults(func=cmd_uninstall)
+
+    for act in ("start", "stop", "restart", "status"):
+        p = sub.add_parser(act, help=f"{act.capitalize()} vaani.service.")
+        p.set_defaults(func=lambda _a, _act=act: cmd_systemctl(_act))
+
+    p_logs = sub.add_parser("logs", help="View systemd journal logs for vaani.service.")
+    p_logs.add_argument("-n", "--lines", type=int, default=80)
+    p_logs.add_argument("-f", "--follow", action="store_true")
+    p_logs.set_defaults(func=cmd_logs)
+
+    args = parser.parse_args(argv)
+    try:
+        return int(args.func(args))
+    except RuntimeError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

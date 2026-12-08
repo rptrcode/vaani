@@ -1,0 +1,28 @@
+# Local configuration & secrets (copy config.example.json -> config.json)
+config.json
+.env
+.env.*
+
+# Runtime data, logs, SQLite databases & uploads
+data/
+*.db
+*.db-wal
+*.db-shm
+*.log
+
+# Python & virtual environments
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

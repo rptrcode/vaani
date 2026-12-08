@@ -1,0 +1,64 @@
+{
+  "alarms": [
+    {
+      "name": "Morning Wake-Up & Living Room Light ON",
+      "time_hm": "07:00",
+      "recurrence": "weekdays",
+      "days_of_week": "",
+      "enabled": true,
+      "notification_message": "Good morning! It is {time}. Time to wake up and start the day!",
+      "notify_mode": "speak",
+      "chimes_before": 2,
+      "chimes_after": 0,
+      "chime_sound": "amzn_sfx_doorbell_chime_01",
+      "volume_level": 0.6,
+      "alexa_command": "turn on living room light",
+      "audio_source": ""
+    },
+    {
+      "name": "Evening Study Reminder",
+      "time_hm": "17:30",
+      "recurrence": "weekdays",
+      "days_of_week": "",
+      "enabled": true,
+      "notification_message": "Hello! It is {time}. Time to put away screens and start studying!",
+      "notify_mode": "announce",
+      "chimes_before": 1,
+      "chimes_after": 0,
+      "chime_sound": "amzn_sfx_bell_short_chime_01",
+      "volume_level": null,
+      "alexa_command": "",
+      "audio_source": ""
+    },
+    {
+      "name": "Bedtime Reminder & Bedroom Lamp OFF",
+      "time_hm": "21:00",
+      "recurrence": "daily",
+      "days_of_week": "",
+      "enabled": true,
+      "notification_message": "It is {time}. Time to brush your teeth and get ready for bed. Good night!",
+      "notify_mode": "speak",
+      "chimes_before": 1,
+      "chimes_after": 1,
+      "chime_sound": "amzn_sfx_bell_short_chime_02",
+      "volume_level": 0.4,
+      "alexa_command": "turn off bedroom lamp",
+      "audio_source": ""
+    },
+    {
+      "name": "Morning Weather & Music Alarm",
+      "time_hm": "06:30",
+      "recurrence": "daily",
+      "days_of_week": "",
+      "enabled": false,
+      "notification_message": "Rise and shine! It is {time}. Starting your morning update.",
+      "notify_mode": "speak",
+      "chimes_before": 1,
+      "chimes_after": 0,
+      "chime_sound": "",
+      "volume_level": 0.5,
+      "alexa_command": "what is the weather today",
+      "audio_source": ""
+    }
+  ]
+}

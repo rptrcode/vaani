@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Vaani</title>
+  <link rel="stylesheet" href="/static/css/styles.css?v=20261208b" />
+</head>
+<body>
+  <div class="app-shell player-dock-bottom" id="app-shell">
+    <!-- Mobile Floating Topbar Toggle Icon (visible <= 768px) -->
+    <button
+      type="button"
+      class="mobile-topbar-toggle"
+      id="mobile-topbar-toggle"
+      aria-label="Toggle navigation menu"
+      aria-controls="topbar"
+      aria-expanded="false"
+      title="Menu"
+    >
+      <span class="mobile-toggle-dot" id="mobile-status-dot"></span>
+      <span class="mobile-toggle-icon" id="mobile-toggle-icon" aria-hidden="true">☰</span>
+    </button>
+    <div class="mobile-topbar-backdrop" id="mobile-topbar-backdrop" aria-hidden="true"></div>
+
+    <!-- Top Header / Navigation -->
+    <header class="topbar" id="topbar">
+      <div class="brand">
+        <span class="brand-dot" id="global-status-dot"></span>
+        <div>
+          <div class="brand-title">Vaani <span style="font-weight:400;opacity:0.75;font-size:0.85em;">ವಾಣಿ</span></div>
+          <div class="brand-sub" id="topbar-target">Connecting to service…</div>
+        </div>
+      </div>
+
+      <nav class="main-nav" aria-label="Primary views">
+        <a href="#youtube" class="nav-tab" data-view="youtube">
+          <span class="nav-icon">▶</span>
+          <span>YouTube &amp; Queue</span>
+          <span class="nav-badge" id="nav-queue-count">0</span>
+        </a>
+        <a href="#news" class="nav-tab" data-view="news">
+          <span class="nav-icon">★</span>
+          <span>Kids Science News</span>
+          <span class="nav-badge" id="nav-news-badge">OFF</span>
+        </a>
+        <a href="#local" class="nav-tab" data-view="local">
+          <span class="nav-icon">♫</span>
+          <span>Local Files &amp; Settings</span>
+        </a>
+        <a href="#alexa" class="nav-tab" data-view="alexa">
+          <span class="nav-icon">🎙</span>
+          <span>Alexa Control</span>
+        </a>
+      </nav>
+
+      <div class="topbar-actions">
+        <span class="service-pill running" id="service-status-pill" title="Systemd service status">
+          ● RUNNING
+        </span>
+        <button class="btn btn-secondary btn-xs" id="svc-restart-btn" title="Restart vaani service">↻ Restart</button>
+        <button class="btn btn-danger btn-xs" id="svc-stop-btn" title="Stop vaani service">■ Stop Svc</button>
+        <a href="/docs" target="_blank" rel="noopener" class="btn btn-ghost btn-xs" title="FastAPI OpenAPI Documentation">
+          API ↗
+        </a>
+      </div>
+    </header>
+
+    <!-- Service Offline / Restarting Banner -->
+    <div id="service-offline-banner" class="service-banner offline" style="display:none;">
+      <div class="service-banner-inner">
+        <div>
+          <strong id="offline-banner-title">vaani service is STOPPED / unreachable</strong>
+          <span id="offline-banner-detail"> — Waiting to reconnect… Start via <code>./vaani-ctl start</code> if manually stopped.</span>
+        </div>
+        <button class="btn btn-secondary btn-xs" id="offline-retry-btn">↻ Retry Now</button>
+      </div>
+    </div>
+
+    <!-- Config Changed Notification Banner -->
+    <div id="config-changed-banner" class="service-banner info" style="display:none;">
+      <div class="service-banner-inner">
+        <div>
+          <strong>Configuration updated</strong>
+          <span id="config-banner-detail"> — Schedulers reloaded live. Restart the service if you want a full clean cycle.</span>
+        </div>
+        <div class="inline-row">
+          <button class="btn btn-primary btn-xs" id="banner-restart-btn">↻ Restart Service</button>
+          <button class="btn btn-ghost btn-xs" id="banner-dismiss-btn">✓ Dismiss</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Active View Container -->
+    <main class="main-content" id="view-root">
+      <div class="loading-state">Loading vaani WebUI…</div>
+    </main>
+
+    <!-- Persistent Dockable / Detachable Now Playing Player -->
+    <footer class="now-playing-bar" id="now-playing-bar" data-dock="bottom">
+      <div class="np-header-bar">
+        <div class="np-drag-handle" id="np-drag-handle" title="Drag to move floating player">
+          <span class="np-drag-grip" aria-hidden="true">⋮⋮</span>
+          <span class="np-header-label">Player</span>
+        </div>
+        <div class="np-dock-controls" role="group" aria-label="Player placement">
+          <button type="button" class="np-dock-btn active" data-dock-target="bottom" title="Dock to Bottom" aria-label="Dock player to bottom">⬇</button>
+          <button type="button" class="np-dock-btn" data-dock-target="left" title="Dock to Left" aria-label="Dock player to left">⬅</button>
+          <button type="button" class="np-dock-btn" data-dock-target="right" title="Dock to Right" aria-label="Dock player to right">➡</button>
+          <button type="button" class="np-dock-btn" data-dock-target="detached" title="Detach Floating Player" aria-label="Detach player">⧉</button>
+          <button type="button" class="np-dock-btn np-min-btn" id="np-minimize-btn" title="Minimize / Expand Player" aria-label="Minimize or expand player">▾</button>
+        </div>
+      </div>
+
+      <div class="np-body">
+        <div class="np-info">
+          <span class="np-indicator" id="np-indicator"></span>
+          <div class="np-text">
+            <div class="np-title" id="np-title">Idle — nothing playing</div>
+            <div class="np-meta" id="np-meta">Add a YouTube URL, playlist, or local file to begin</div>
+          </div>
+        </div>
+
+        <div class="np-controls">
+          <button class="btn btn-primary btn-sm" id="np-play-btn" title="Start / Resume Queue">▶ Play Queue</button>
+          <button class="btn btn-secondary btn-sm" id="np-pause-btn" title="Pause / Resume Current Track" disabled>⏸ Pause</button>
+          <button class="btn btn-secondary btn-sm" id="np-skip-btn" title="Skip Current Track">⏭ Skip</button>
+          <button class="btn btn-danger btn-sm" id="np-stop-btn" title="Stop Audio Playback">■ Stop</button>
+        </div>
+      </div>
+    </footer>
+  </div>
+
+  <!-- Toast notifications -->
+  <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+  <script type="module" src="/static/js/app.js?v=20261208b"></script>
+</body>
+</html>

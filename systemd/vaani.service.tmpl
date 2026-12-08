@@ -1,0 +1,22 @@
+[Unit]
+Description=vaani — Always-on Amazon Echo WebUI, Audio Queue, News & Alarm Service
+After=network-online.target bluetooth.target pipewire.service pipewire-pulse.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=__REPO_ROOT__
+Environment=PYTHONUNBUFFERED=1
+Environment=VAANI_HOST=__HOST__
+Environment=VAANI_PORT=__PORT__
+Environment=VAANI_CONFIG=__REPO_ROOT__/config.json
+Environment=VAANI_DATA_DIR=__REPO_ROOT__/data
+Environment=PATH=__VENV_BIN__:/usr/local/bin:/usr/bin:/bin
+ExecStart=__PYTHON_BIN__ -m vaani.server
+Restart=always
+RestartSec=5
+KillSignal=SIGTERM
+TimeoutStopSec=15
+
+[Install]
+WantedBy=default.target

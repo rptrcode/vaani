@@ -1,0 +1,117 @@
+{
+  "home_assistant": {
+    "url": "http://localhost:8123",
+    "token": "",
+    "token_env": "HA_TOKEN",
+    "device_id": "YOUR_ECHO_DEVICE_ID",
+    "announce_entity": "notify.living_room_echo_dot_announce",
+    "speak_entity": "notify.living_room_echo_dot_speak",
+    "media_player_entity": "media_player.living_room_echo_dot",
+    "volume_level": null
+  },
+  "chimes": {
+    "enabled": true,
+    "sound": "amzn_sfx_doorbell_chime_01",
+    "chime_duration_seconds": 3.5,
+    "min_call_gap_seconds": 1.5,
+    "before_intro": 1,
+    "before_outro": 1,
+    "after_outro": 2,
+    "speech_rate": "85%",
+    "speech_words_per_second": 2.2,
+    "speech_buffer_seconds": 3
+  },
+  "schedule": {
+    "interval_minutes": 30,
+    "at_minutes": [15, 45],
+    "align_to_minute": 0,
+    "active_schedules": [
+      {
+        "name": "Morning",
+        "start": "06:00",
+        "end": "10:00",
+        "at_minutes": [15, 45]
+      },
+      {
+        "name": "Daytime",
+        "start": "10:00",
+        "end": "19:00",
+        "at_minutes": [0]
+      },
+      {
+        "name": "Evening",
+        "start": "19:00",
+        "end": "23:00",
+        "at_minutes": [15, 45]
+      }
+    ],
+    "quiet_hours": {
+      "enabled": false,
+      "after": "06:00:00",
+      "before": "23:00:00"
+    }
+  },
+  "announcements": {
+    "announce_time": true,
+    "announce_next_update": true,
+    "selection_mode": "rotate",
+    "pool": [
+      "Hey everyone! Time for your {interval} science news!",
+      "Put on your lab coats! Here comes a fresh batch of cool science news!",
+      "Gather around! Let's discover something amazing in science today!",
+      "Science check-in time! Let's hear what scientists just discovered!",
+      "Ready for a brain boost? It is time for your science news!",
+      "Blast off into science! Here are some awesome new discoveries!"
+    ]
+  },
+  "news": {
+    "stories_per_play": 3,
+    "shuffle_stories": true,
+    "pause_between_stories_seconds": 3,
+    "max_chars": 3000,
+    "cache_refresh_hours": 12,
+    "max_cached_stories": 150,
+    "timeout_seconds": 10,
+    "intro_text": [
+      "Here is your science news.",
+      "Let's dive into today's coolest science stories!",
+      "Here is what scientists just discovered!",
+      "Time for some awesome science facts and news!"
+    ],
+    "outro_text": [
+      "That is all for this science update. Stay curious and keep exploring!",
+      "That wraps up this science update! Keep asking big questions!",
+      "All done with science news for now! Stay curious and keep learning!",
+      "That is it for this science break! Keep exploring and see you soon!"
+    ],
+    "feeds": [
+      "https://www.smithsonianmag.com/rss/latest_articles/",
+      "https://www.sciencedaily.com/rss/top/science.xml"
+    ]
+  },
+  "audio": {
+    "backend": "bluetooth",
+    "bluetooth": {
+      "mac_address": "AA:BB:CC:DD:EE:FF",
+      "device_name": "Echo Dot-XXX",
+      "auto_connect": true,
+      "disconnect_after": true,
+      "connect_timeout_seconds": 15,
+      "connect_retries": 2,
+      "sink_wait_seconds": 10,
+      "post_connect_delay_seconds": 2.5,
+      "restore_default_sink": true,
+      "sink_volume_percent": null,
+      "alexa_connect_command": "connect bluetooth"
+    },
+    "youtube": {
+      "cache_dir": "~/Music/yt-dlp",
+      "audio_quality": "0",
+      "embed_thumbnail": true,
+      "embed_metadata": true,
+      "keep_cache": true,
+      "max_cache_files": null,
+      "download_timeout_seconds": 300
+    }
+  }
+}
