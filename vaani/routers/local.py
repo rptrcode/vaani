@@ -5,11 +5,12 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 
 from vaani.core import audio_backend as audio_mod
 
 from vaani.context import AppContext, get_ctx
+from vaani.db import parse_tag_list
 from vaani.schemas import (
     AudioAndGlobalSettingsUpdate,
     LocalDirCreateRequest,
@@ -58,12 +59,13 @@ def delete_local_dir(dir_id: int, ctx: AppContext = Depends(get_ctx)) -> dict[st
 def browse_local_files(
     path: str | None = Query(default=None),
     q: str | None = Query(default=None),
+    tag: str | None = Query(default=None),
     probe_durations: bool = Query(default=False),
     ctx: AppContext = Depends(get_ctx),
 ) -> dict[str, Any]:
     try:
         return ctx.local_service.browse_directory(
-            path, query=q, probe_durations=probe_durations
+            path, query=q, tag=tag, probe_durations=probe_durations
         )
     except FileNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
@@ -79,6 +81,7 @@ def browse_local_files(
 @router.post("/upload")
 async def upload_audio_file(
     file: UploadFile = File(...),
+    tags: str = Form(default=""),
     ctx: AppContext = Depends(get_ctx),
 ) -> dict[str, Any]:
     content = await file.read()
@@ -86,6 +89,20 @@ async def upload_audio_file(
         raise HTTPException(status_code=400, detail="Uploaded file is empty.")
     try:
         saved = ctx.local_service.save_uploaded_file(file.filename or "audio.mp3", content)
+        parsed_tags = parse_tag_list(tags)
+        if parsed_tags:
+            assigned = ctx.db.assign_tags_to_media(
+                source_type="local",
+                source=saved["path"],
+                local_path=saved["path"],
+                title=saved["stem"],
+                duration_seconds=saved.get("duration_seconds"),
+                tags=parsed_tags,
+            )
+            saved["media_key"] = assigned["media_key"]
+            saved["tags"] = assigned["tags"]
+        else:
+            ctx.db.enrich_media_items([saved], default_source_type="local")
         return {"ok": True, "file": saved}
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

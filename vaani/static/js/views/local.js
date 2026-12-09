@@ -3,6 +3,13 @@
  */
 
 import { api, esc, toast } from "../api.js";
+import {
+  assignTagsToItem,
+  openTagPickerModal,
+  removeTagFromItem,
+  renderItemTagsHtml,
+  targetFromButton,
+} from "../tags.js";
 
 export async function mountLocalView(root, { refreshGlobalStatus }) {
   let activeSubtab = "files"; // 'files' | 'bluetooth' | 'ha' | 'logs'
@@ -10,6 +17,8 @@ export async function mountLocalView(root, { refreshGlobalStatus }) {
   let browseData = null;
   let currentPath = "";
   let fileQuery = "";
+  let fileTagFilter = "";
+  let allTags = [];
   let settingsData = { audio: {}, home_assistant: {} };
   let btScanResult = null;
   let dryRunPlan = null;
@@ -23,18 +32,21 @@ export async function mountLocalView(root, { refreshGlobalStatus }) {
     const qs = new URLSearchParams();
     if (path) qs.set("path", path);
     if (fileQuery) qs.set("q", fileQuery);
+    if (fileTagFilter) qs.set("tag", fileTagFilter);
     if (probeDurations) qs.set("probe_durations", "true");
     browseData = await api(`/api/local/browse?${qs.toString()}`);
     currentPath = browseData.current_path;
   }
 
   async function loadAll() {
-    const [dirsRes, setRes] = await Promise.all([
+    const [dirsRes, setRes, tagsRes] = await Promise.all([
       api("/api/local/dirs"),
       api("/api/local/settings"),
+      api("/api/tags"),
     ]);
     localDirs = dirsRes.dirs || [];
     settingsData = setRes;
+    allTags = tagsRes.tags || [];
 
     try {
       await loadBrowse(currentPath);
@@ -115,6 +127,10 @@ export async function mountLocalView(root, { refreshGlobalStatus }) {
 
           <div class="inline-row" style="padding:10px 12px; background:var(--bg-elev); border-radius:6px; border:1px solid var(--border);">
             <input type="file" id="upload-audio-input" accept=".mp3,.wav,.m4a,.ogg,.flac,.aac,.opus,.wma,.webm" />
+            <input type="text" id="upload-audio-tags" list="local-tags-datalist" placeholder="Optional tags (e.g. Kids, Sleep)…" style="width:220px;" />
+            <datalist id="local-tags-datalist">
+              ${allTags.map((t) => `<option value="${esc(t.name)}"></option>`).join("")}
+            </datalist>
             <button class="btn btn-primary btn-sm" data-action="upload-file" data-play="false">⬆ Upload to Library</button>
             <button class="btn btn-success btn-sm" data-action="upload-file" data-play="true">⬆ Upload &amp; Play Now</button>
           </div>
@@ -181,7 +197,16 @@ export async function mountLocalView(root, { refreshGlobalStatus }) {
         <div class="inline-row" style="margin-bottom:12px;">
           <button class="btn btn-secondary btn-sm" data-action="goto-parent" ${!browseData?.parent_path ? "disabled" : ""}>⬆ Up</button>
           <input type="text" id="browse-path-input" class="inline-grow mono" value="${esc(currentPath)}" />
-          <input type="text" id="browse-filter-input" placeholder="Filter files…" value="${esc(fileQuery)}" style="width:180px;" />
+          <input type="text" id="browse-filter-input" placeholder="Filter files…" value="${esc(fileQuery)}" style="width:160px;" />
+          <select id="browse-tag-filter" style="width:165px;">
+            <option value="">All Tags (${allTags.length})</option>
+            ${allTags
+              .map(
+                (t) =>
+                  `<option value="${esc(t.name)}" ${t.name.toLowerCase() === fileTagFilter.toLowerCase() ? "selected" : ""}>#${esc(t.name)} (${t.item_count})</option>`
+              )
+              .join("")}
+          </select>
           <button class="btn btn-primary btn-sm" data-action="browse-go">Go</button>
         </div>
 
@@ -212,6 +237,7 @@ export async function mountLocalView(root, { refreshGlobalStatus }) {
                     <span class="mono">${esc(f.size_label)}</span>
                     ${f.duration_label ? `<span>${esc(f.duration_label)}</span>` : ""}
                   </div>
+                  ${renderItemTagsHtml(f, { defaultSourceType: "local" })}
                 </div>
                 <div class="list-actions">
                   <button class="btn btn-success btn-xs" data-action="file-play" data-mode="play_now" data-path="${esc(f.path)}">▶ Play</button>
@@ -579,6 +605,12 @@ export async function mountLocalView(root, { refreshGlobalStatus }) {
       render();
     });
 
+    root.querySelector("#browse-tag-filter")?.addEventListener("change", async (ev) => {
+      fileTagFilter = ev.target.value || "";
+      await loadBrowse(currentPath);
+      render();
+    });
+
     root.querySelectorAll("[data-action]").forEach((el) => {
       el.addEventListener("click", async (ev) => {
         ev.stopPropagation();
@@ -595,8 +627,25 @@ export async function mountLocalView(root, { refreshGlobalStatus }) {
           } else if (action === "browse-go") {
             const p = root.querySelector("#browse-path-input")?.value.trim();
             fileQuery = root.querySelector("#browse-filter-input")?.value.trim() || "";
+            fileTagFilter = root.querySelector("#browse-tag-filter")?.value || "";
             await loadBrowse(p);
             render();
+          } else if (action === "tag-add-item") {
+            const target = targetFromButton(el);
+            const picked = await openTagPickerModal({
+              heading: "Add Tags",
+              subtitle: target.title || target.source,
+              allTags,
+              currentTags: target.current_tags,
+            });
+            if (!picked) return;
+            await assignTagsToItem(target, picked);
+            toast(`Added ${picked.map((t) => `#${t}`).join(", ")}`, "success");
+            await loadAll();
+          } else if (action === "tag-remove-item") {
+            await removeTagFromItem(el.dataset.mediaKey, el.dataset.tagId, el.dataset.tagName);
+            toast(`Removed #${el.dataset.tagName}`, "info");
+            await loadAll();
           } else if (action === "probe-durations") {
             el.disabled = true;
             await loadBrowse(currentPath, true);
@@ -647,6 +696,8 @@ export async function mountLocalView(root, { refreshGlobalStatus }) {
             el.disabled = true;
             const fd = new FormData();
             fd.append("file", file);
+            const upTags = root.querySelector("#upload-audio-tags")?.value.trim() || "";
+            if (upTags) fd.append("tags", upTags);
             const up = await api("/api/local/upload", { method: "POST", body: fd });
             toast(`Uploaded '${up.file.name}' (${up.file.size_label})`, "success");
             if (el.dataset.play === "true") {
@@ -661,8 +712,8 @@ export async function mountLocalView(root, { refreshGlobalStatus }) {
               toast(`Playing '${up.file.name}'`, "success");
               await refreshGlobalStatus();
             }
-            await loadBrowse(browseData?.uploads_dir || currentPath);
-            render();
+            currentPath = browseData?.uploads_dir || currentPath;
+            await loadAll();
           } else if (action === "delete-upload") {
             if (!confirm("Delete this uploaded audio file?")) return;
             await api(

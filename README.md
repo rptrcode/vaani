@@ -1,8 +1,21 @@
-# Vaani (ವಾಣಿ)
+# ವಾಣಿ (Vaani)
 
 An always-on **systemd background user service** and **FastAPI + SQLite WebUI** for controlling an Amazon Echo Dot via Home Assistant (`alexa_devices`) and Bluetooth audio (`PipeWire` / `PulseAudio`).
 
 **Everything is configured and operated through the WebUI at `http://localhost:8169`**. The service starts automatically at boot, runs all schedulers and audio workers in-process, and shows live service health (`RUNNING`, `RESTARTING…`, `STOPPED/OFFLINE`) plus config-change restart prompts directly in the browser.
+
+---
+
+## Screenshots
+
+### YouTube, Playlists, Queue & Tags
+![Vaani YouTube, Playlists & Queue WebUI](docs/screenshots/youtube-queue.png)
+
+### Local Audio Browser & Upload
+![Vaani Local Files & Settings WebUI](docs/screenshots/local-files.png)
+
+### Alexa Echo Control
+![Vaani Alexa Echo Control WebUI](docs/screenshots/alexa-control.png)
 
 ---
 
@@ -62,10 +75,11 @@ Once running, open **`http://localhost:8169`** (or `http://<host-ip>:8169` on yo
 - **Dockable / Detachable Audio Player:** Supports Bottom, Left, Right, and Detached draggable floating window modes, plus automatic playback pause/resume during announcements, reminders, and scheduled news.
 
 ### 1. YouTube & Playlists (`#youtube`)
-- **Add URLs & Preview:** Paste single YouTube URLs or playlists, preview entries with instant cache detection, and Play Now, Play Next, or Enqueue.
+- **Add URLs & Preview:** Paste single YouTube URLs or playlists, preview entries with instant cache detection, attach tags on add, and Play Now, Play Next, or Enqueue.
 - **Playback Queue Control:** Play, true `SIGSTOP`/`SIGCONT` Pause/Resume, Skip, Stop, Move Up/Down, Repeat (`off` / `one` / `all`), Shuffle, Clear, and Delete (deleting the active track immediately interrupts playback).
 - **Saved Playlists:** Create, edit, reorder, and launch SQLite-backed playlists.
-- **Cache Browser & Cleanup:** Browse cached uploader folders, enqueue or play cached MP3s, delete selected files (optionally pruning them from the queue), and prune old files.
+- **Cache Browser & Cleanup:** Browse cached uploader folders, filter by tag, bulk-tag or enqueue cached MP3s, delete selected files (optionally pruning them from the queue), and prune old files.
+- **Media Tags & Tagged Library:** Create, rename, color, and delete SQLite-backed tags shared across YouTube URLs, cached MP3s, playlists, and local files; filter across sources (`any` / `all`) and play all items matching a tag.
 - **YouTube Settings:** Configure cache directory, `yt-dlp` audio quality, thumbnail/metadata embedding, keep-cache behavior, max cache files, and auto-play on enqueue.
 
 ### 2. Kids Science News (`#news`)
@@ -76,7 +90,7 @@ Once running, open **`http://localhost:8169`** (or `http://<host-ip>:8169` on yo
 - **Custom Speak (TTS):** Send one-off announcements with optional chimes directly to the Echo.
 
 ### 3. Local Files & Settings (`#local`)
-- **Local File Browser & Upload:** Browse whitelisted library folders, upload MP3/WAV/M4A/FLAC/OGG files, dry-run playback plans, and enqueue or play immediately.
+- **Local File Browser & Upload:** Browse whitelisted library folders (with tag filtering), upload MP3/WAV/M4A/FLAC/OGG files with optional tags, dry-run playback plans, and enqueue or play immediately.
 - **Bluetooth & Home Assistant Settings:** Scan paired Bluetooth devices, set MAC address, auto-connect/disconnect behavior, A2DP sink volume, default sink restoration, HA URL/entities/volume, and write-only HA token updates (masked in all API responses).
 - **Service, History & Logs Tab:** View systemd status, boot-enabled state, uptime, worker health, filterable playback history, and live `data/vaani.log` tail.
 
@@ -100,12 +114,14 @@ vaani/
 │   └── vaani.service.tmpl           # systemd --user unit template (Restart=always, WantedBy=default.target)
 ├── examples/
 │   └── alexa_alarms_example.json    # Example scheduled notification alarms/reminders JSON
+├── docs/
+│   └── screenshots/                 # WebUI screenshots for README
 ├── vaani/
-│   ├── __init__.py                  # Package constants (SERVICE_NAME, DEFAULT_PORT=8169, __version__)
+│   ├── __init__.py                  # Package constants (SERVICE_NAME, BRAND_NAME, DEFAULT_PORT=8169, __version__)
 │   ├── app.py                       # FastAPI app factory & lifespan wiring all 3 background workers
 │   ├── server.py                    # Systemd Uvicorn entrypoint (access_log=False, stdout + file logging)
 │   ├── context.py                   # AppContext dependency container
-│   ├── db.py                        # SQLite v3 persistence & automatic schema migrations
+│   ├── db.py                        # SQLite persistence & automatic schema migrations
 │   ├── schemas.py                   # Pydantic v2 request/response models
 │   ├── core/                        # Pure, CLI-free domain modules
 │   │   ├── audio_backend.py         # Bluetooth/PipeWire/PulseAudio streaming + SIGSTOP/SIGCONT pause
@@ -124,13 +140,14 @@ vaani/
 │   ├── routers/                     # FastAPI HTTP API endpoints
 │   │   ├── service.py               # /api/status, /api/service/*, /api/history, /api/bluetooth, /api/logs
 │   │   ├── youtube.py               # /api/youtube/*
+│   │   ├── tags.py                  # /api/tags/*
 │   │   ├── news.py                  # /api/news/*
 │   │   ├── local.py                 # /api/local/*
 │   │   └── alexa.py                 # /api/alexa/*
 │   └── static/                      # Zero-build vanilla HTML/CSS/ES-modules SPA
 │       ├── index.html
 │       ├── css/styles.css
-│       └── js/                      # app.js, api.js, views/{youtube,news,local,alexa}.js
+│       └── js/                      # app.js, api.js, tags.js, views/{youtube,news,local,alexa}.js
 └── tests/
     ├── test_core_audio.py
     ├── test_core_feeds.py
@@ -141,7 +158,7 @@ vaani/
 
 ### Runtime Data (auto-created, gitignored)
 - `config.json`: Local Home Assistant, News, Chimes, Bluetooth & YouTube settings.
-- `data/webui.db`: SQLite v3 database (`queue_items`, `playlists`, `playlist_items`, `playback_history`, `local_library_dirs`, `alexa_presets`, `scheduled_alarms`, `ui_settings`).
+- `data/webui.db`: SQLite database (`queue_items`, `playlists`, `playlist_items`, `playback_history`, `local_library_dirs`, `alexa_presets`, `scheduled_alarms`, `ui_settings`, `tags`, `media_items`, `media_item_tags`).
 - `data/echo-player-cache.json` & `data/echo-player-state.json`: Cached RSS stories, playback cursor, and rotation state.
 - `data/vaani.log` & `data/uploads/`: Application log and uploaded local audio files.
 
@@ -149,7 +166,7 @@ vaani/
 
 ## Key Design Decisions
 
-1. **Unified Single-Process Daemon (`vaani`):** FastAPI's lifespan launches `QueueWorker`, `NewsScheduler`, and `AlarmScheduler` as coordinated daemon threads inside one `systemd` process.
+1. **Unified Single-Process Daemon (ವಾಣಿ (Vaani) / `vaani.service`):** FastAPI's lifespan launches `QueueWorker`, `NewsScheduler`, and `AlarmScheduler` as coordinated daemon threads inside one `systemd` process.
 2. **`systemd --user` + `loginctl enable-linger`:** Bluetooth (`bluetoothctl`) and PipeWire/PulseAudio (`pactl`/`pw-cat`/`paplay`) belong to the user's audio session. A user systemd unit with lingering starts automatically on boot before desktop login while retaining direct access to PipeWire and Bluetooth without root workarounds.
 3. **WebUI-First Configuration + Live Reload:** `ConfigService` performs atomic writes to `config.json`, notifies `ServiceManager` on every save to live-reload schedulers, and surfaces a restart banner in the WebUI if a full service restart is desired.
 4. **Split Persistence (`config.json` + SQLite):** Human-readable static configuration stays in `config.json`, while dynamic relational state lives in SQLite (`data/webui.db`).

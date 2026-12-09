@@ -60,6 +60,7 @@ class LocalService:
         path_str: str | None = None,
         *,
         query: str | None = None,
+        tag: str | None = None,
         probe_durations: bool = False,
     ) -> dict[str, Any]:
         if path_str and path_str.strip():
@@ -110,6 +111,7 @@ class LocalService:
                         is_upload = False
                     audio_files.append(
                         {
+                            "source_type": "local",
                             "name": entry.name,
                             "stem": entry.stem,
                             "path": str(entry.resolve()),
@@ -123,6 +125,15 @@ class LocalService:
                     )
             except OSError:
                 continue
+
+        self.db.enrich_media_items(audio_files, default_source_type="local")
+        tag_norm = " ".join(str(tag or "").strip().split()).lower()
+        if tag_norm:
+            audio_files = [
+                f
+                for f in audio_files
+                if any(tg["name"].lower() == tag_norm for tg in f.get("tags", []))
+            ]
 
         parent = str(target.parent) if target.parent != target else None
         return {
@@ -173,6 +184,7 @@ class LocalService:
         if not target.exists() or not target.is_file():
             raise FileNotFoundError(f"Uploaded file not found: {target}")
         target.unlink()
+        self.db.delete_media_item_by_path(str(target))
         return True
 
     def dry_run_local_file(

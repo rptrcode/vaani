@@ -23,7 +23,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterator
 
-SCHEMA_VERSION = 3
+from vaani.core import youtube as yt_mod
+
+SCHEMA_VERSION = 4
 
 SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS schema_meta (
@@ -147,6 +149,35 @@ CREATE TABLE IF NOT EXISTS ui_settings (
     value TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS tags (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    color TEXT DEFAULT '',
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS media_items (
+    media_key TEXT PRIMARY KEY,
+    source_type TEXT NOT NULL CHECK(source_type IN ('youtube', 'cached', 'local')),
+    source TEXT NOT NULL,
+    title TEXT NOT NULL,
+    uploader TEXT DEFAULT '',
+    video_id TEXT DEFAULT '',
+    local_path TEXT DEFAULT '',
+    duration_seconds REAL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS media_item_tags (
+    media_key TEXT NOT NULL REFERENCES media_items(media_key) ON DELETE CASCADE,
+    tag_id INTEGER NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (media_key, tag_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_media_item_tags_tag
+    ON media_item_tags(tag_id, media_key);
 """
 
 DEFAULT_UI_SETTINGS: dict[str, Any] = {
@@ -253,6 +284,71 @@ DEFAULT_ALEXA_PRESETS: list[dict[str, Any]] = [
 
 def utc_now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+
+def normalize_tag_name(raw: str) -> str:
+    """Trim and collapse whitespace for tag names."""
+    return " ".join(str(raw or "").strip().split())
+
+
+def parse_tag_list(raw: str | list[str] | None) -> list[str]:
+    """Normalize and deduplicate tag names (case-insensitively) while preserving order."""
+    if raw is None:
+        return []
+    parts: list[str] = []
+    if isinstance(raw, str):
+        parts = raw.split(",")
+    else:
+        for entry in raw:
+            if isinstance(entry, str):
+                parts.extend(entry.split(","))
+            elif entry is not None:
+                parts.append(str(entry))
+
+    seen: set[str] = set()
+    cleaned: list[str] = []
+    for part in parts:
+        name = normalize_tag_name(part)
+        if not name:
+            continue
+        key = name.lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        cleaned.append(name[:60])
+    return cleaned
+
+
+def canonical_media_key(
+    source_type: str,
+    source: str,
+    *,
+    local_path: str = "",
+    video_id: str = "",
+) -> str:
+    """Compute a stable canonical key for tagging YouTube, cached, and local media."""
+    st = str(source_type or "").strip().lower()
+    vid = str(video_id or "").strip()
+    src = str(source or "").strip()
+    lp = str(local_path or "").strip()
+
+    if not vid and st == "youtube" and src:
+        vid = yt_mod.extract_youtube_video_id(src) or ""
+
+    if vid and st in {"youtube", "cached"}:
+        return f"yt:{vid}"
+
+    if st in {"local", "cached"}:
+        target = lp or src
+        if target:
+            try:
+                return f"file:{Path(target).expanduser().resolve()}"
+            except OSError:
+                return f"file:{target}"
+
+    if src:
+        return f"url:{src}"
+    raise ValueError("Cannot compute media_key without source, local_path, or video_id.")
 
 
 class Database:
@@ -1263,3 +1359,469 @@ class Database:
                 "DELETE FROM scheduled_alarms WHERE id = ?", (alarm_id,)
             )
             return cur.rowcount > 0
+
+    # ------------------------------------------------------------------
+    # Media Tags (YouTube, Cached Music, Playlists, Local Audio)
+    # ------------------------------------------------------------------
+
+    def list_tags(
+        self,
+        *,
+        source_type: str | None = None,
+        query: str | None = None,
+    ) -> list[dict[str, Any]]:
+        q_norm = normalize_tag_name(query or "").lower()
+        with self.session() as conn:
+            if source_type:
+                rows = conn.execute(
+                    """
+                    SELECT t.id, t.name, t.color, t.created_at,
+                           COUNT(mi.media_key) AS item_count
+                    FROM tags t
+                    LEFT JOIN media_item_tags mit ON mit.tag_id = t.id
+                    LEFT JOIN media_items mi
+                        ON mi.media_key = mit.media_key AND mi.source_type = ?
+                    GROUP BY t.id
+                    ORDER BY t.name COLLATE NOCASE ASC
+                    """,
+                    (source_type,),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    """
+                    SELECT t.id, t.name, t.color, t.created_at,
+                           COUNT(mit.media_key) AS item_count
+                    FROM tags t
+                    LEFT JOIN media_item_tags mit ON mit.tag_id = t.id
+                    GROUP BY t.id
+                    ORDER BY t.name COLLATE NOCASE ASC
+                    """
+                ).fetchall()
+            result = [dict(r) for r in rows]
+            if q_norm:
+                result = [r for r in result if q_norm in r["name"].lower()]
+            return result
+
+    def get_tag(self, tag_id: int) -> dict[str, Any] | None:
+        with self.session() as conn:
+            row = conn.execute(
+                """
+                SELECT t.id, t.name, t.color, t.created_at,
+                       COUNT(mit.media_key) AS item_count
+                FROM tags t
+                LEFT JOIN media_item_tags mit ON mit.tag_id = t.id
+                WHERE t.id = ?
+                GROUP BY t.id
+                """,
+                (tag_id,),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def get_tag_by_name(self, name: str) -> dict[str, Any] | None:
+        cleaned = normalize_tag_name(name)
+        if not cleaned:
+            return None
+        with self.session() as conn:
+            row = conn.execute(
+                """
+                SELECT t.id, t.name, t.color, t.created_at,
+                       COUNT(mit.media_key) AS item_count
+                FROM tags t
+                LEFT JOIN media_item_tags mit ON mit.tag_id = t.id
+                WHERE t.name = ? COLLATE NOCASE
+                GROUP BY t.id
+                """,
+                (cleaned,),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def create_tag(self, name: str, color: str = "") -> dict[str, Any]:
+        cleaned = normalize_tag_name(name)
+        if not cleaned:
+            raise ValueError("Tag name cannot be empty.")
+        cleaned = cleaned[:60]
+        now = utc_now_iso()
+        with self.session() as conn:
+            cur = conn.execute(
+                "INSERT INTO tags(name, color, created_at) VALUES(?, ?, ?)",
+                (cleaned, str(color or "").strip()[:32], now),
+            )
+            tag_id = int(cur.lastrowid)
+        return self.get_tag(tag_id) or {}
+
+    def _get_or_create_tag_conn(
+        self, conn: sqlite3.Connection, name: str, color: str = ""
+    ) -> dict[str, Any]:
+        cleaned = normalize_tag_name(name)[:60]
+        if not cleaned:
+            raise ValueError("Tag name cannot be empty.")
+        row = conn.execute(
+            "SELECT id, name, color, created_at FROM tags WHERE name = ? COLLATE NOCASE",
+            (cleaned,),
+        ).fetchone()
+        if row:
+            return dict(row)
+        now = utc_now_iso()
+        cur = conn.execute(
+            "INSERT INTO tags(name, color, created_at) VALUES(?, ?, ?)",
+            (cleaned, str(color or "").strip()[:32], now),
+        )
+        new_row = conn.execute(
+            "SELECT id, name, color, created_at FROM tags WHERE id = ?",
+            (int(cur.lastrowid),),
+        ).fetchone()
+        return dict(new_row)
+
+    def update_tag(
+        self,
+        tag_id: int,
+        *,
+        name: str | None = None,
+        color: str | None = None,
+    ) -> dict[str, Any] | None:
+        with self.session() as conn:
+            row = conn.execute(
+                "SELECT * FROM tags WHERE id = ?", (tag_id,)
+            ).fetchone()
+            if not row:
+                return None
+            new_name = (
+                normalize_tag_name(name)[:60]
+                if name is not None
+                else row["name"]
+            )
+            if not new_name:
+                raise ValueError("Tag name cannot be empty.")
+            new_color = (
+                str(color).strip()[:32]
+                if color is not None
+                else row["color"]
+            )
+            conn.execute(
+                "UPDATE tags SET name = ?, color = ? WHERE id = ?",
+                (new_name, new_color, tag_id),
+            )
+        return self.get_tag(tag_id)
+
+    def delete_tag(self, tag_id: int) -> bool:
+        with self.session() as conn:
+            cur = conn.execute("DELETE FROM tags WHERE id = ?", (tag_id,))
+            if cur.rowcount > 0:
+                # Remove media_items that no longer have any tags attached
+                conn.execute(
+                    """
+                    DELETE FROM media_items
+                    WHERE media_key NOT IN (SELECT DISTINCT media_key FROM media_item_tags)
+                    """
+                )
+            return cur.rowcount > 0
+
+    def _get_tags_for_keys_conn(
+        self, conn: sqlite3.Connection, media_keys: list[str]
+    ) -> dict[str, list[dict[str, Any]]]:
+        unique_keys = [k for k in dict.fromkeys(media_keys) if k]
+        if not unique_keys:
+            return {}
+        placeholders = ",".join("?" for _ in unique_keys)
+        rows = conn.execute(
+            f"""
+            SELECT mit.media_key, t.id, t.name, t.color
+            FROM media_item_tags mit
+            JOIN tags t ON t.id = mit.tag_id
+            WHERE mit.media_key IN ({placeholders})
+            ORDER BY t.name COLLATE NOCASE ASC
+            """,
+            unique_keys,
+        ).fetchall()
+        grouped: dict[str, list[dict[str, Any]]] = {k: [] for k in unique_keys}
+        for r in rows:
+            grouped[r["media_key"]].append(
+                {"id": int(r["id"]), "name": r["name"], "color": r["color"]}
+            )
+        return grouped
+
+    def get_tags_for_media_keys(
+        self, media_keys: list[str]
+    ) -> dict[str, list[dict[str, Any]]]:
+        with self.session() as conn:
+            return self._get_tags_for_keys_conn(conn, media_keys)
+
+    def enrich_media_items(
+        self,
+        items: list[dict[str, Any]],
+        *,
+        default_source_type: str = "",
+    ) -> list[dict[str, Any]]:
+        """Attach canonical ``media_key`` and ``tags`` list to media dicts in-place."""
+        keys: list[str] = []
+        for it in items:
+            st = str(it.get("source_type") or default_source_type or "").strip().lower()
+            src = str(it.get("source") or it.get("path") or "").strip()
+            lp = str(it.get("local_path") or it.get("path") or "").strip()
+            vid = str(it.get("video_id") or "").strip()
+            key = str(it.get("media_key") or "").strip()
+            if not key and st and (src or lp or vid):
+                try:
+                    key = canonical_media_key(st, src, local_path=lp, video_id=vid)
+                except ValueError:
+                    key = ""
+            it["media_key"] = key
+            if key:
+                keys.append(key)
+
+        tag_map = self.get_tags_for_media_keys(keys) if keys else {}
+        for it in items:
+            it["tags"] = tag_map.get(it.get("media_key", ""), [])
+        return items
+
+    def assign_tags_to_media(
+        self,
+        *,
+        source_type: str,
+        source: str,
+        tags: list[str],
+        title: str = "",
+        uploader: str = "",
+        video_id: str = "",
+        local_path: str = "",
+        duration_seconds: float | None = None,
+        media_key: str | None = None,
+    ) -> dict[str, Any]:
+        cleaned_tags = parse_tag_list(tags)
+        if not cleaned_tags:
+            raise ValueError("Provide at least one non-empty tag name.")
+
+        st = str(source_type or "").strip().lower()
+        if st not in {"youtube", "cached", "local"}:
+            raise ValueError(f"Unsupported source_type for tagging: {source_type}")
+
+        vid = str(video_id or "").strip()
+        if not vid and st == "youtube":
+            vid = yt_mod.extract_youtube_video_id(source) or ""
+
+        key = (media_key or "").strip() or canonical_media_key(
+            st, source, local_path=local_path, video_id=vid
+        )
+        now = utc_now_iso()
+        resolved_local_path = str(local_path or "").strip()
+        if st in {"local", "cached"} and not resolved_local_path and source:
+            resolved_local_path = str(source)
+
+        with self.session() as conn:
+            existing = conn.execute(
+                "SELECT * FROM media_items WHERE media_key = ?", (key,)
+            ).fetchone()
+            if existing:
+                # Preserve richer existing metadata; upgrade 'youtube' -> 'cached' if cached locally
+                eff_st = (
+                    "cached"
+                    if (existing["source_type"] == "cached" or st == "cached")
+                    and key.startswith("yt:")
+                    else st
+                )
+                eff_source = (
+                    resolved_local_path
+                    if eff_st == "cached" and resolved_local_path
+                    else (source or existing["source"])
+                )
+                eff_title = (title or "").strip() or existing["title"] or eff_source
+                eff_uploader = (uploader or "").strip() or existing["uploader"]
+                eff_vid = vid or existing["video_id"]
+                eff_lp = resolved_local_path or existing["local_path"]
+                eff_dur = (
+                    duration_seconds
+                    if duration_seconds is not None
+                    else existing["duration_seconds"]
+                )
+                conn.execute(
+                    """
+                    UPDATE media_items
+                    SET source_type = ?, source = ?, title = ?, uploader = ?,
+                        video_id = ?, local_path = ?, duration_seconds = ?, updated_at = ?
+                    WHERE media_key = ?
+                    """,
+                    (
+                        eff_st,
+                        eff_source,
+                        eff_title,
+                        eff_uploader,
+                        eff_vid,
+                        eff_lp,
+                        eff_dur,
+                        now,
+                        key,
+                    ),
+                )
+            else:
+                eff_title = (title or "").strip() or Path(source).stem or source
+                conn.execute(
+                    """
+                    INSERT INTO media_items(
+                        media_key, source_type, source, title, uploader, video_id,
+                        local_path, duration_seconds, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        key,
+                        st,
+                        source,
+                        eff_title,
+                        (uploader or "").strip(),
+                        vid,
+                        resolved_local_path,
+                        duration_seconds,
+                        now,
+                    ),
+                )
+
+            for tname in cleaned_tags:
+                tag_row = self._get_or_create_tag_conn(conn, tname)
+                conn.execute(
+                    "INSERT OR IGNORE INTO media_item_tags(media_key, tag_id, created_at) "
+                    "VALUES(?, ?, ?)",
+                    (key, int(tag_row["id"]), now),
+                )
+
+            item_row = conn.execute(
+                "SELECT * FROM media_items WHERE media_key = ?", (key,)
+            ).fetchone()
+            tag_map = self._get_tags_for_keys_conn(conn, [key])
+            item_dict = dict(item_row) if item_row else {"media_key": key}
+            item_dict["tags"] = tag_map.get(key, [])
+            return {
+                "media_key": key,
+                "item": item_dict,
+                "tags": item_dict["tags"],
+            }
+
+    def remove_tag_from_media(
+        self,
+        media_key: str,
+        *,
+        tag_id: int | None = None,
+        tag_name: str | None = None,
+    ) -> dict[str, Any]:
+        key = str(media_key or "").strip()
+        if not key:
+            raise ValueError("media_key is required.")
+        with self.session() as conn:
+            resolved_tag_id = tag_id
+            if resolved_tag_id is None and tag_name:
+                trow = conn.execute(
+                    "SELECT id FROM tags WHERE name = ? COLLATE NOCASE",
+                    (normalize_tag_name(tag_name),),
+                ).fetchone()
+                resolved_tag_id = int(trow["id"]) if trow else None
+
+            removed = False
+            if resolved_tag_id is not None:
+                cur = conn.execute(
+                    "DELETE FROM media_item_tags WHERE media_key = ? AND tag_id = ?",
+                    (key, resolved_tag_id),
+                )
+                removed = cur.rowcount > 0
+
+            remaining_map = self._get_tags_for_keys_conn(conn, [key])
+            remaining = remaining_map.get(key, [])
+            if not remaining:
+                conn.execute("DELETE FROM media_items WHERE media_key = ?", (key,))
+            return {
+                "removed": removed,
+                "media_key": key,
+                "tags": remaining,
+            }
+
+    def delete_media_item_by_path(self, file_path: str) -> bool:
+        try:
+            key = f"file:{Path(file_path).expanduser().resolve()}"
+        except OSError:
+            key = f"file:{file_path}"
+        with self.session() as conn:
+            cur = conn.execute("DELETE FROM media_items WHERE media_key = ?", (key,))
+            return cur.rowcount > 0
+
+    def list_tagged_media(
+        self,
+        *,
+        tag_names: list[str] | None = None,
+        tag_id: int | None = None,
+        match: str = "any",
+        source_type: str | None = None,
+        query: str | None = None,
+    ) -> list[dict[str, Any]]:
+        cleaned_names = parse_tag_list(tag_names)
+        q_norm = normalize_tag_name(query or "").lower()
+        match_mode = "all" if str(match or "").lower() == "all" else "any"
+
+        with self.session() as conn:
+            where_clauses: list[str] = []
+            params: list[Any] = []
+
+            if source_type and source_type in {"youtube", "cached", "local"}:
+                where_clauses.append("mi.source_type = ?")
+                params.append(source_type)
+
+            if tag_id is not None:
+                where_clauses.append(
+                    "EXISTS (SELECT 1 FROM media_item_tags mit "
+                    "WHERE mit.media_key = mi.media_key AND mit.tag_id = ?)"
+                )
+                params.append(int(tag_id))
+
+            if cleaned_names:
+                lower_names = [n.lower() for n in cleaned_names]
+                placeholders = ",".join("?" for _ in lower_names)
+                if match_mode == "all":
+                    where_clauses.append(
+                        f"(SELECT COUNT(DISTINCT LOWER(t.name)) "
+                        f"FROM media_item_tags mit "
+                        f"JOIN tags t ON t.id = mit.tag_id "
+                        f"WHERE mit.media_key = mi.media_key "
+                        f"AND LOWER(t.name) IN ({placeholders})) = ?"
+                    )
+                    params.extend(lower_names)
+                    params.append(len(lower_names))
+                else:
+                    where_clauses.append(
+                        f"EXISTS (SELECT 1 FROM media_item_tags mit "
+                        f"JOIN tags t ON t.id = mit.tag_id "
+                        f"WHERE mit.media_key = mi.media_key "
+                        f"AND LOWER(t.name) IN ({placeholders}))"
+                    )
+                    params.extend(lower_names)
+
+            where_sql = f"WHERE {' AND '.join(where_clauses)}" if where_clauses else ""
+            rows = conn.execute(
+                f"""
+                SELECT mi.*
+                FROM media_items mi
+                {where_sql}
+                ORDER BY mi.updated_at DESC, mi.title COLLATE NOCASE ASC
+                """,
+                params,
+            ).fetchall()
+
+            items = [dict(r) for r in rows]
+            if not items:
+                return []
+
+            tag_map = self._get_tags_for_keys_conn(
+                conn, [it["media_key"] for it in items]
+            )
+            enriched: list[dict[str, Any]] = []
+            for it in items:
+                it["tags"] = tag_map.get(it["media_key"], [])
+                if q_norm:
+                    haystack = " ".join(
+                        [
+                            it.get("title", ""),
+                            it.get("uploader", ""),
+                            it.get("source", ""),
+                            it.get("video_id", ""),
+                            " ".join(t["name"] for t in it["tags"]),
+                        ]
+                    ).lower()
+                    if q_norm not in haystack:
+                        continue
+                enriched.append(it)
+            return enriched

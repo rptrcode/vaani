@@ -1,5 +1,5 @@
 /**
- * vaani WebUI application router, live Service Status monitor & Now Playing bar.
+ * ವಾಣಿ (Vaani) WebUI application router, live Service Status monitor & Now Playing bar.
  *
  * Manages four dedicated top-level views:
  *   - #youtube : YouTube URLs, Playlists, Queue Maintenance, Cache & Settings
@@ -9,9 +9,9 @@
  */
 
 import { api, toast } from "./api.js";
-import { mountYouTubeView } from "./views/youtube.js";
+import { mountYouTubeView } from "./views/youtube.js?v=20261209a";
 import { mountNewsView } from "./views/news.js";
-import { mountLocalView } from "./views/local.js?v=20261208b";
+import { mountLocalView } from "./views/local.js?v=20261209a";
 import { mountAlexaView } from "./views/alexa.js";
 
 const VIEWS = {
@@ -112,6 +112,8 @@ async function navigateTo(viewName) {
   }
 }
 
+const BRAND_NAME = "ವಾಣಿ (Vaani)";
+
 export async function refreshGlobalStatus() {
   try {
     const status = await api("/api/status");
@@ -119,11 +121,12 @@ export async function refreshGlobalStatus() {
     const pb = status.playback || {};
     const news = status.news || {};
     const target = status.audio_target || {};
+    const brand = svc.display_name || BRAND_NAME;
 
     if (wasOffline) {
       wasOffline = false;
       expectedTransition = null;
-      toast("vaani service is back online!", "success");
+      toast(`${brand} service is back online!`, "success");
       if (activeRefresh) activeRefresh();
     }
 
@@ -131,13 +134,13 @@ export async function refreshGlobalStatus() {
     if (svcState === "restarting") {
       setServiceBannerState(
         "restarting",
-        "vaani service is restarting…",
+        `${brand} service is restarting…`,
         " — Waiting for systemd to bring the server back up."
       );
     } else if (svcState === "stopping") {
       setServiceBannerState(
         "stopped",
-        "vaani service is stopping…",
+        `${brand} service is stopping…`,
         " — Start again anytime via <code>./vaani-ctl start</code>."
       );
     } else {
@@ -148,7 +151,7 @@ export async function refreshGlobalStatus() {
       );
       const pill = document.getElementById("service-status-pill");
       if (pill) {
-        pill.title = `${svc.name || "vaani"} v${svc.version || ""} • PID ${svc.pid} • ${modeTag} • Boot: ${svc.systemd?.enabled_on_boot ? "enabled" : "manual"}`;
+        pill.title = `${brand} v${svc.version || ""} • PID ${svc.pid} • ${modeTag} • Boot: ${svc.systemd?.enabled_on_boot ? "enabled" : "manual"}`;
       }
     }
 
@@ -222,13 +225,13 @@ export async function refreshGlobalStatus() {
     if (expectedTransition === "restarting") {
       setServiceBannerState(
         "restarting",
-        "vaani service is restarting…",
+        `${BRAND_NAME} service is restarting…`,
         " — Waiting for systemd to finish restarting. This page will reconnect automatically."
       );
     } else {
       setServiceBannerState(
         "stopped",
-        "vaani service is STOPPED",
+        `${BRAND_NAME} service is STOPPED`,
         " — Server is not reachable. Start it anytime with <code>./vaani-ctl start</code> (auto-reconnecting…)."
       );
     }
@@ -236,17 +239,17 @@ export async function refreshGlobalStatus() {
 }
 
 async function triggerServiceRestart() {
-  if (!confirm("Restart the vaani background service? (Active audio playback will pause/stop briefly.)")) {
+  if (!confirm(`Restart the ${BRAND_NAME} background service? (Active audio playback will pause/stop briefly.)`)) {
     return;
   }
   try {
     expectedTransition = "restarting";
     const res = await api("/api/service/restart", { method: "POST" });
-    toast(res.message || "Restarting vaani service…", "info");
+    toast(res.message || `Restarting ${BRAND_NAME} service…`, "info");
     if (res.restarting) {
       setServiceBannerState(
         "restarting",
-        "vaani service is restarting…",
+        `${BRAND_NAME} service is restarting…`,
         " — Waiting for systemd to bring the server back up."
       );
     } else {
@@ -260,16 +263,16 @@ async function triggerServiceRestart() {
 }
 
 async function triggerServiceStop() {
-  if (!confirm("Stop the vaani systemd service? The WebUI and all schedulers will stop until started again.")) {
+  if (!confirm(`Stop the ${BRAND_NAME} systemd service? The WebUI and all schedulers will stop until started again.`)) {
     return;
   }
   try {
     expectedTransition = "stopping";
     const res = await api("/api/service/stop", { method: "POST" });
-    toast(res.message || "Stopping vaani service…", "info");
+    toast(res.message || `Stopping ${BRAND_NAME} service…`, "info");
     setServiceBannerState(
       "stopped",
-      "vaani service is STOPPED",
+      `${BRAND_NAME} service is STOPPED`,
       " — Stopped on request. Start again anytime with <code>./vaani-ctl start</code>."
     );
   } catch (err) {

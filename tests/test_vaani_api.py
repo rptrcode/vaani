@@ -205,6 +205,7 @@ class TestVaaniAPI(unittest.TestCase):
             "/static/css/styles.css",
             "/static/js/app.js",
             "/static/js/api.js",
+            "/static/js/tags.js",
             "/static/js/views/youtube.js",
             "/static/js/views/news.js",
             "/static/js/views/local.js",
@@ -215,10 +216,14 @@ class TestVaaniAPI(unittest.TestCase):
             self.assertEqual(r.status_code, 200, f"Asset failed: {asset}")
 
         res = self.client.get("/")
-        self.assertIn("vaani", res.text)
+        self.assertIn("ವಾಣಿ", res.text)
+        self.assertIn("(Vaani)", res.text)
         self.assertEqual(res.headers.get("cache-control"), "no-cache")
         css_res = self.client.get("/static/css/styles.css")
         self.assertEqual(css_res.headers.get("cache-control"), "no-cache")
+
+        openapi = self.client.get("/openapi.json").json()
+        self.assertEqual(openapi["info"]["title"], "ವಾಣಿ (Vaani)")
 
         st = self.client.get("/api/status")
         self.assertEqual(st.status_code, 200)
@@ -226,6 +231,7 @@ class TestVaaniAPI(unittest.TestCase):
         self.assertEqual(body["audio_target"]["device_name"], "Echo Dot-Test")
         self.assertEqual(body["news"]["cached_total"], 3)
         self.assertEqual(body["service"]["name"], "vaani")
+        self.assertEqual(body["service"]["display_name"], "ವಾಣಿ (Vaani)")
         self.assertEqual(body["service"]["state"], "running")
         self.assertFalse(body["service"]["pending_restart"])
         # Token must be masked and never returned in raw form
@@ -1015,6 +1021,182 @@ class TestVaaniAPI(unittest.TestCase):
 
             release_track.set()
             client.post("/api/youtube/queue/stop")
+
+    def test_tags_crud_youtube_cached_playlists_local_and_play_by_tag(self) -> None:
+        # 1. Tag CRUD & case-insensitive uniqueness
+        c1 = self.client.post("/api/tags", json={"name": "Carnatic"})
+        self.assertEqual(c1.status_code, 200)
+        tag_carnatic = c1.json()["tag"]
+
+        dup = self.client.post("/api/tags", json={"name": "carnatic"})
+        self.assertEqual(dup.status_code, 409)
+
+        c2 = self.client.post("/api/tags", json={"name": "Sleep"})
+        self.assertEqual(c2.status_code, 200)
+        tag_sleep = c2.json()["tag"]
+
+        renamed = self.client.patch(
+            f"/api/tags/{tag_sleep['id']}", json={"name": "Bedtime"}
+        )
+        self.assertEqual(renamed.status_code, 200)
+        self.assertEqual(renamed.json()["tag"]["name"], "Bedtime")
+
+        # 2. Add YouTube URL with tags -> shared across Queue, Cached MP3 & Playlists via yt:<video_id>
+        fake_entry = yt_mod.MediaEntry(
+            url="https://www.youtube.com/watch?v=5fkGxjPul5I",
+            video_id="5fkGxjPul5I",
+            title="Raghuvamsa",
+            uploader="TN Krishnan",
+            duration_seconds=240.0,
+            cached_path=self.mp3_b,
+        )
+        with mock.patch.object(yt_mod, "resolve_url_entries", return_value=[fake_entry]):
+            add_yt = self.client.post(
+                "/api/youtube/add",
+                json={
+                    "url": "https://www.youtube.com/watch?v=5fkGxjPul5I",
+                    "mode": "enqueue",
+                    "tags": ["Carnatic", "Morning"],
+                },
+            )
+            self.assertEqual(add_yt.status_code, 200)
+            added_item = add_yt.json()["items"][0]
+            self.assertEqual(added_item["media_key"], "yt:5fkGxjPul5I")
+            self.assertEqual(
+                {t["name"] for t in added_item["tags"]}, {"Carnatic", "Morning"}
+            )
+
+        # Queue reflects tags
+        q_items = self.client.get("/api/youtube/queue").json()["items"]
+        self.assertEqual({t["name"] for t in q_items[0]["tags"]}, {"Carnatic", "Morning"})
+
+        # Cached MP3s reflect same tags & support ?tag= filtering
+        cache_filtered = self.client.get(
+            "/api/youtube/cache", params={"tag": "carnatic"}
+        ).json()
+        self.assertEqual(cache_filtered["filtered_tracks"], 1)
+        self.assertEqual(cache_filtered["tracks"][0]["video_id"], "5fkGxjPul5I")
+        self.assertEqual(
+            {t["name"] for t in cache_filtered["tracks"][0]["tags"]},
+            {"Carnatic", "Morning"},
+        )
+
+        # Saved playlist items also inherit tags automatically
+        pl = self.client.post("/api/youtube/playlists", json={"name": "Tagged Mix"}).json()["playlist"]
+        self.client.post(
+            f"/api/youtube/playlists/{pl['id']}/items",
+            json={
+                "source_type": "cached",
+                "source": str(self.mp3_b),
+                "title": "Raghuvamsa",
+                "uploader": "TN Krishnan",
+                "video_id": "5fkGxjPul5I",
+            },
+        )
+        pl_detail = self.client.get(f"/api/youtube/playlists/{pl['id']}").json()["playlist"]
+        self.assertEqual(
+            {t["name"] for t in pl_detail["items"][0]["tags"]}, {"Carnatic", "Morning"}
+        )
+
+        # 3. Bulk-assign tag to cached tracks
+        bulk = self.client.post(
+            "/api/tags/bulk-assign",
+            json={
+                "tags": ["Favorites"],
+                "items": [
+                    {
+                        "source_type": "cached",
+                        "source": str(self.mp3_a),
+                        "local_path": str(self.mp3_a),
+                        "title": "Karabuu",
+                        "uploader": "Anand Audio",
+                        "video_id": "niW4eQ6aASI",
+                    },
+                    {
+                        "source_type": "cached",
+                        "source": str(self.mp3_b),
+                        "local_path": str(self.mp3_b),
+                        "title": "Raghuvamsa",
+                        "uploader": "TN Krishnan",
+                        "video_id": "5fkGxjPul5I",
+                    },
+                ],
+            },
+        )
+        self.assertEqual(bulk.status_code, 200)
+        self.assertEqual(bulk.json()["count"], 2)
+
+        # 4. Local file upload with tags + browse filtering + unassign
+        up = self.client.post(
+            "/api/local/upload",
+            files={"file": ("lullaby.mp3", b"ID3-local-bytes", "audio/mpeg")},
+            data={"tags": "Bedtime, Kids"},
+        )
+        self.assertEqual(up.status_code, 200)
+        up_file = up.json()["file"]
+        self.assertEqual({t["name"] for t in up_file["tags"]}, {"Bedtime", "Kids"})
+
+        local_filtered = self.client.get(
+            "/api/local/browse",
+            params={"path": str(self.data_dir / "uploads"), "tag": "bedtime"},
+        ).json()
+        self.assertEqual(local_filtered["file_count"], 1)
+        self.assertEqual(local_filtered["files"][0]["name"], up_file["name"])
+
+        local_miss = self.client.get(
+            "/api/local/browse",
+            params={"path": str(self.data_dir / "uploads"), "tag": "Carnatic"},
+        ).json()
+        self.assertEqual(local_miss["file_count"], 0)
+
+        # Remove one tag from uploaded local file
+        unassign = self.client.post(
+            "/api/tags/unassign",
+            json={"media_key": up_file["media_key"], "tag_name": "Kids"},
+        )
+        self.assertEqual(unassign.status_code, 200)
+        self.assertTrue(unassign.json()["removed"])
+        self.assertEqual([t["name"] for t in unassign.json()["tags"]], ["Bedtime"])
+
+        # 5. Query tagged media across all sources & play by tag
+        all_favs = self.client.get(
+            "/api/tags/items", params={"tags": "Favorites,Bedtime", "match": "any"}
+        ).json()
+        self.assertEqual(all_favs["count"], 3)
+
+        strict_match = self.client.get(
+            "/api/tags/items", params={"tags": "Favorites,Carnatic", "match": "all"}
+        ).json()
+        self.assertEqual(strict_match["count"], 1)
+        self.assertEqual(strict_match["items"][0]["video_id"], "5fkGxjPul5I")
+
+        # Play all tracks for tag 'Favorites'
+        tags_list = self.client.get("/api/tags").json()["tags"]
+        fav_tag = next(t for t in tags_list if t["name"] == "Favorites")
+        play_tag = self.client.post(
+            f"/api/tags/{fav_tag['id']}/play",
+            json={"replace_queue": True, "shuffle": False, "start_playback": False},
+        )
+        self.assertEqual(play_tag.status_code, 200)
+        self.assertEqual(play_tag.json()["enqueued_count"], 2)
+
+        # Deleting uploaded local file cleans up its file: tag entry
+        del_up = self.client.delete(
+            "/api/local/upload", params={"file_path": up_file["path"]}
+        )
+        self.assertEqual(del_up.status_code, 200)
+        bedtime_items = self.client.get(
+            "/api/tags/items", params={"tag": "Bedtime"}
+        ).json()
+        self.assertEqual(bedtime_items["count"], 0)
+
+        # Global tag deletion cascades cleanly
+        del_tag = self.client.delete(f"/api/tags/{tag_carnatic['id']}")
+        self.assertEqual(del_tag.status_code, 200)
+        after_del = self.client.get(
+            "/api/tags/items", params={"tag": "Carnatic"}
+        ).json()
+        self.assertEqual(after_del["count"], 0)
 
 
 class TestVaaniSystemdCtl(unittest.TestCase):

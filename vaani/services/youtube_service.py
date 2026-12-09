@@ -125,6 +125,7 @@ class YouTubeService:
         *,
         query: str | None = None,
         uploader: str | None = None,
+        tag: str | None = None,
     ) -> dict[str, Any]:
         cache_dir = self.get_cache_dir()
         all_tracks = yt_mod.list_cached_tracks(cache_dir)
@@ -135,8 +136,30 @@ class YouTubeService:
             if (query or uploader)
             else all_tracks
         )
+        track_dicts = [
+            {
+                "source_type": "cached",
+                "path": str(t.path),
+                "title": t.title,
+                "uploader": t.uploader,
+                "video_id": t.video_id or "",
+                "size_bytes": t.size_bytes,
+                "size_label": ha_mod.format_size_mb(t.size_bytes),
+            }
+            for t in filtered
+        ]
+        self.db.enrich_media_items(track_dicts, default_source_type="cached")
+
+        tag_norm = " ".join(str(tag or "").strip().split()).lower()
+        if tag_norm:
+            track_dicts = [
+                tr
+                for tr in track_dicts
+                if any(tg["name"].lower() == tag_norm for tg in tr.get("tags", []))
+            ]
+
         total_bytes = sum(t.size_bytes for t in all_tracks)
-        filtered_bytes = sum(t.size_bytes for t in filtered)
+        filtered_bytes = sum(int(tr["size_bytes"]) for tr in track_dicts)
 
         return {
             "cache_dir": str(cache_dir),
@@ -144,20 +167,10 @@ class YouTubeService:
             "total_tracks": len(all_tracks),
             "total_size_bytes": total_bytes,
             "total_size_label": ha_mod.format_size_mb(total_bytes),
-            "filtered_tracks": len(filtered),
+            "filtered_tracks": len(track_dicts),
             "filtered_size_label": ha_mod.format_size_mb(filtered_bytes),
             "uploaders": uploaders,
-            "tracks": [
-                {
-                    "path": str(t.path),
-                    "title": t.title,
-                    "uploader": t.uploader,
-                    "video_id": t.video_id or "",
-                    "size_bytes": t.size_bytes,
-                    "size_label": ha_mod.format_size_mb(t.size_bytes),
-                }
-                for t in filtered
-            ],
+            "tracks": track_dicts,
         }
 
     def delete_cache_files(

@@ -3,9 +3,17 @@
  */
 
 import { api, esc, formatDuration, toast } from "../api.js";
+import {
+  assignTagsToItem,
+  openTagPickerModal,
+  parseTagInput,
+  removeTagFromItem,
+  renderItemTagsHtml,
+  targetFromButton,
+} from "../tags.js";
 
 export async function mountYouTubeView(root, { refreshGlobalStatus }) {
-  let activeSubtab = "queue"; // 'queue' | 'playlists' | 'cache' | 'settings'
+  let activeSubtab = "queue"; // 'queue' | 'playlists' | 'cache' | 'tags' | 'settings'
   let queueData = { items: [], playback: {} };
   let playlists = [];
   let selectedPlaylistId = null;
@@ -13,24 +21,48 @@ export async function mountYouTubeView(root, { refreshGlobalStatus }) {
   let cacheData = { tracks: [], uploaders: [] };
   let cacheQuery = "";
   let cacheUploader = "";
+  let cacheTag = "";
   let selectedCachePaths = new Set();
+  let allTags = [];
+  let selectedTagId = null; // null = All Tagged Tracks
+  let tagSourceFilter = "";
+  let tagItemQuery = "";
+  let taggedItems = [];
   let ytSettings = { youtube: {}, ui_settings: {} };
   let previewEntries = [];
   let pollTimer = null;
 
+  async function loadTaggedItems() {
+    const qs = new URLSearchParams();
+    if (selectedTagId !== null) qs.set("tag_id", String(selectedTagId));
+    if (tagSourceFilter) qs.set("source_type", tagSourceFilter);
+    if (tagItemQuery) qs.set("q", tagItemQuery);
+    const res = await api(`/api/tags/items?${qs.toString()}`);
+    taggedItems = res.items || [];
+  }
+
   async function loadAll() {
-    const [qRes, pRes, cRes, sRes] = await Promise.all([
+    const cacheQs = new URLSearchParams();
+    if (cacheQuery) cacheQs.set("q", cacheQuery);
+    if (cacheUploader) cacheQs.set("uploader", cacheUploader);
+    if (cacheTag) cacheQs.set("tag", cacheTag);
+
+    const [qRes, pRes, cRes, sRes, tRes] = await Promise.all([
       api("/api/youtube/queue"),
       api("/api/youtube/playlists"),
-      api(
-        `/api/youtube/cache?q=${encodeURIComponent(cacheQuery)}&uploader=${encodeURIComponent(cacheUploader)}`
-      ),
+      api(`/api/youtube/cache?${cacheQs.toString()}`),
       api("/api/youtube/settings"),
+      api("/api/tags"),
     ]);
     queueData = qRes;
     playlists = pRes.playlists || [];
     cacheData = cRes;
     ytSettings = sRes;
+    allTags = tRes.tags || [];
+
+    if (selectedTagId !== null && !allTags.some((t) => t.id === selectedTagId)) {
+      selectedTagId = null;
+    }
 
     if (selectedPlaylistId) {
       const stillExists = playlists.some((p) => p.id === selectedPlaylistId);
@@ -45,6 +77,10 @@ export async function mountYouTubeView(root, { refreshGlobalStatus }) {
       selectedPlaylistId = playlists[0].id;
       const detail = await api(`/api/youtube/playlists/${selectedPlaylistId}`);
       selectedPlaylistDetail = detail.playlist;
+    }
+
+    if (activeSubtab === "tags") {
+      await loadTaggedItems();
     }
     render();
   }
@@ -110,6 +146,7 @@ export async function mountYouTubeView(root, { refreshGlobalStatus }) {
                 ${item.video_id ? `<span class="mono">[${esc(item.video_id)}]</span>` : ""}
                 ${item.error_message ? `<span style="color:#ff7b6b">${esc(item.error_message)}</span>` : ""}
               </div>
+              ${renderItemTagsHtml(item)}
             </div>
             <div class="list-actions">
               <button class="btn btn-secondary btn-xs" data-action="q-play-item" data-id="${item.id}" title="${isPlaying && pb.is_paused ? "Resume track" : "Play this track now"}">▶</button>
@@ -197,8 +234,15 @@ export async function mountYouTubeView(root, { refreshGlobalStatus }) {
           </div>
 
           <details class="collapsible">
-            <summary>Advanced Options (Save to Playlist, Cache Policy, Volume, Chimes)</summary>
+            <summary>Advanced Options (Tags, Save to Playlist, Cache Policy, Volume, Chimes)</summary>
             <div class="form-grid" style="margin-top:10px;">
+              <div class="field">
+                <label>Tags (comma-separated)</label>
+                <input type="text" id="yt-add-tags" list="yt-tags-datalist" placeholder="e.g. Kids, Sleep, Carnatic" />
+                <datalist id="yt-tags-datalist">
+                  ${allTags.map((t) => `<option value="${esc(t.name)}"></option>`).join("")}
+                </datalist>
+              </div>
               <div class="field">
                 <label>Also add to Saved Playlist</label>
                 <select id="yt-target-playlist">
@@ -322,6 +366,7 @@ export async function mountYouTubeView(root, { refreshGlobalStatus }) {
                           ${it.uploader ? `<span>${esc(it.uploader)}</span>` : ""}
                           ${it.duration_seconds ? `<span>${formatDuration(it.duration_seconds)}</span>` : ""}
                         </div>
+                        ${renderItemTagsHtml(it)}
                       </div>
                       <div class="list-actions">
                         <button class="btn btn-ghost btn-xs" data-action="pl-item-move" data-dir="up" data-pid="${pl.id}" data-iid="${it.id}" ${idx === 0 ? "disabled" : ""}>↑</button>
@@ -363,12 +408,21 @@ export async function mountYouTubeView(root, { refreshGlobalStatus }) {
 
         <div class="inline-row" style="margin-bottom:12px;">
           <input type="text" id="cache-search" class="inline-grow" placeholder="Search title, uploader, or video ID…" value="${esc(cacheQuery)}" />
-          <select id="cache-uploader" style="width:210px;">
+          <select id="cache-uploader" style="width:190px;">
             <option value="">All Uploaders (${uploaders.length})</option>
             ${uploaders
               .map(
                 (u) =>
                   `<option value="${esc(u)}" ${u === cacheUploader ? "selected" : ""}>${esc(u)}</option>`
+              )
+              .join("")}
+          </select>
+          <select id="cache-tag" style="width:170px;">
+            <option value="">All Tags (${allTags.length})</option>
+            ${allTags
+              .map(
+                (t) =>
+                  `<option value="${esc(t.name)}" ${t.name.toLowerCase() === cacheTag.toLowerCase() ? "selected" : ""}>#${esc(t.name)} (${t.item_count})</option>`
               )
               .join("")}
           </select>
@@ -390,6 +444,9 @@ export async function mountYouTubeView(root, { refreshGlobalStatus }) {
             <span>Also remove from Playlists</span>
           </label>
           <span style="flex:1"></span>
+          <button class="btn btn-secondary btn-sm" data-action="cache-tag-selected" ${selectedCachePaths.size === 0 ? "disabled" : ""}>
+            🏷 Tag Selected (${selectedCachePaths.size})
+          </button>
           <button class="btn btn-danger btn-sm" data-action="cache-delete-selected" ${selectedCachePaths.size === 0 ? "disabled" : ""}>
             🗑 Delete Selected (${selectedCachePaths.size})
           </button>
@@ -420,6 +477,7 @@ export async function mountYouTubeView(root, { refreshGlobalStatus }) {
                             <td>
                               <div class="list-title">${esc(t.title)}</div>
                               ${t.video_id ? `<div class="mono" style="color:var(--text-muted)">[${esc(t.video_id)}]</div>` : ""}
+                              ${renderItemTagsHtml(t, { defaultSourceType: "cached" })}
                             </td>
                             <td>${esc(t.uploader)}</td>
                             <td class="mono">${esc(t.size_label)}</td>
@@ -446,6 +504,134 @@ export async function mountYouTubeView(root, { refreshGlobalStatus }) {
         }
       </div>
     `;
+  }
+
+  function renderTagsPanel() {
+    const selectedTag = selectedTagId !== null ? allTags.find((t) => t.id === selectedTagId) : null;
+    const totalTaggedCount = allTags.reduce((acc, t) => acc + (t.item_count || 0), 0);
+
+    const leftHtml = `
+      <div class="card">
+        <div class="card-header">
+          <h2 class="card-title">Tags (${allTags.length})</h2>
+        </div>
+        <div class="inline-row" style="margin-bottom:14px;">
+          <input type="text" id="tag-new-name" class="inline-grow" placeholder="New tag name (e.g. Sleep, Kids)…" />
+          <button class="btn btn-primary btn-sm" data-action="tag-create">+ Add</button>
+        </div>
+        <div class="item-list">
+          <div class="list-row ${selectedTagId === null ? "is-selected" : ""}" style="cursor:pointer;" data-action="tag-select" data-id="">
+            <div class="list-main">
+              <div class="list-title">🏷 All Tagged Media</div>
+              <div class="list-meta"><span>YouTube, Cached MP3 &amp; Local files (${totalTaggedCount} tag link${totalTaggedCount === 1 ? "" : "s"})</span></div>
+            </div>
+          </div>
+          ${
+            allTags.length === 0
+              ? `<div class="empty-state">No tags yet. Create one above or click <strong>+ Tag</strong> on any YouTube, Cached MP3, or Local audio track.</div>`
+              : allTags
+                  .map(
+                    (t) => `
+                  <div class="list-row ${t.id === selectedTagId ? "is-selected" : ""}" style="cursor:pointer;" data-action="tag-select" data-id="${t.id}">
+                    <div class="list-main">
+                      <div class="list-title">#${esc(t.name)}</div>
+                      <div class="list-meta"><span>${t.item_count} track${t.item_count === 1 ? "" : "s"}</span></div>
+                    </div>
+                    <div class="list-actions">
+                      <button class="btn btn-success btn-xs" data-action="tag-play" data-id="${t.id}" ${t.item_count === 0 ? "disabled" : ""} title="Play all tracks with #${esc(t.name)}">▶</button>
+                      <button class="btn btn-ghost btn-xs" data-action="tag-rename" data-id="${t.id}" data-name="${esc(t.name)}" title="Rename tag">✎</button>
+                      <button class="btn btn-danger btn-xs" data-action="tag-delete" data-id="${t.id}" data-name="${esc(t.name)}" title="Delete tag globally">✕</button>
+                    </div>
+                  </div>
+                `
+                  )
+                  .join("")
+          }
+        </div>
+      </div>
+    `;
+
+    const rightHeaderActions = selectedTag
+      ? `
+        <div class="inline-row">
+          <button class="btn btn-success btn-sm" data-action="tag-play" data-id="${selectedTag.id}" ${taggedItems.length === 0 ? "disabled" : ""}>▶ Play All</button>
+          <button class="btn btn-secondary btn-sm" data-action="tag-play-shuffle" data-id="${selectedTag.id}" ${taggedItems.length === 0 ? "disabled" : ""}>🔀 Shuffle Play</button>
+          <button class="btn btn-ghost btn-sm" data-action="tag-enqueue" data-id="${selectedTag.id}" ${taggedItems.length === 0 ? "disabled" : ""}>+ Enqueue All</button>
+        </div>
+      `
+      : "";
+
+    const rightHtml = `
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">${selectedTag ? `#${esc(selectedTag.name)}` : "All Tagged Media"} (${taggedItems.length})</h2>
+            <div class="card-subtitle">Unified across YouTube URLs, Cached MP3s, Playlists &amp; Local Audio Files (saved in SQLite).</div>
+          </div>
+          ${rightHeaderActions}
+        </div>
+
+        <div class="inline-row" style="margin-bottom:12px;">
+          <input type="text" id="tag-items-search" class="inline-grow" placeholder="Search tagged tracks by title, uploader, path, or tag…" value="${esc(tagItemQuery)}" />
+          <select id="tag-items-source" style="width:165px;">
+            <option value="" ${tagSourceFilter === "" ? "selected" : ""}>All Sources</option>
+            <option value="youtube" ${tagSourceFilter === "youtube" ? "selected" : ""}>YouTube</option>
+            <option value="cached" ${tagSourceFilter === "cached" ? "selected" : ""}>Cached MP3</option>
+            <option value="local" ${tagSourceFilter === "local" ? "selected" : ""}>Local File</option>
+          </select>
+          <button class="btn btn-secondary btn-sm" data-action="tag-filter-apply">Filter</button>
+        </div>
+
+        <div class="item-list">
+          ${
+            taggedItems.length === 0
+              ? `<div class="empty-state">No tagged tracks match this filter. Click <strong>+ Tag</strong> on tracks in Queue, Cached MP3s, Playlists, or Local Files.</div>`
+              : taggedItems
+                  .map(
+                    (it) => `
+                  <div class="list-row">
+                    <div class="list-main">
+                      <div class="list-title">${esc(it.title)}</div>
+                      <div class="list-meta">
+                        <span class="badge badge-${esc(it.source_type)}">${esc(it.source_type)}</span>
+                        ${it.uploader ? `<span>${esc(it.uploader)}</span>` : ""}
+                        ${it.duration_seconds ? `<span>${formatDuration(it.duration_seconds)}</span>` : ""}
+                        ${it.video_id ? `<span class="mono">[${esc(it.video_id)}]</span>` : ""}
+                      </div>
+                      ${renderItemTagsHtml(it)}
+                    </div>
+                    <div class="list-actions">
+                      <button
+                        class="btn btn-success btn-xs"
+                        data-action="tag-item-play"
+                        data-source-type="${esc(it.source_type)}"
+                        data-source="${esc(it.source)}"
+                        data-local-path="${esc(it.local_path || "")}"
+                        data-title="${esc(it.title)}"
+                        data-uploader="${esc(it.uploader || "")}"
+                        data-vid="${esc(it.video_id || "")}"
+                      >▶ Play</button>
+                      <button
+                        class="btn btn-secondary btn-xs"
+                        data-action="tag-item-enqueue"
+                        data-source-type="${esc(it.source_type)}"
+                        data-source="${esc(it.source)}"
+                        data-local-path="${esc(it.local_path || "")}"
+                        data-title="${esc(it.title)}"
+                        data-uploader="${esc(it.uploader || "")}"
+                        data-vid="${esc(it.video_id || "")}"
+                      >+ Queue</button>
+                    </div>
+                  </div>
+                `
+                  )
+                  .join("")
+          }
+        </div>
+      </div>
+    `;
+
+    return `<div class="grid-sidebar">${leftHtml}${rightHtml}</div>`;
   }
 
   function renderSettingsPanel() {
@@ -553,6 +739,7 @@ export async function mountYouTubeView(root, { refreshGlobalStatus }) {
         <button class="subtab ${activeSubtab === "queue" ? "active" : ""}" data-subtab="queue">▶ Queue &amp; Add URL</button>
         <button class="subtab ${activeSubtab === "playlists" ? "active" : ""}" data-subtab="playlists">☰ Saved Playlists (${playlists.length})</button>
         <button class="subtab ${activeSubtab === "cache" ? "active" : ""}" data-subtab="cache">💾 Cached MP3s (${cacheData.total_tracks ?? 0})</button>
+        <button class="subtab ${activeSubtab === "tags" ? "active" : ""}" data-subtab="tags">🏷 Tags (${allTags.length})</button>
         <button class="subtab ${activeSubtab === "settings" ? "active" : ""}" data-subtab="settings">⚙ YouTube Settings</button>
       </div>
 
@@ -575,7 +762,9 @@ export async function mountYouTubeView(root, { refreshGlobalStatus }) {
               ? renderPlaylistsPanel()
               : activeSubtab === "cache"
                 ? renderCachePanel()
-                : renderSettingsPanel()
+                : activeSubtab === "tags"
+                  ? renderTagsPanel()
+                  : renderSettingsPanel()
         }
       </div>
     `;
@@ -618,6 +807,7 @@ export async function mountYouTubeView(root, { refreshGlobalStatus }) {
         const sinkVolRaw = root.querySelector("#yt-sink-volume")?.value;
         const cbRaw = root.querySelector("#yt-chimes-before")?.value;
         const caRaw = root.querySelector("#yt-chimes-after")?.value;
+        const addTags = parseTagInput(root.querySelector("#yt-add-tags")?.value || "");
         el.disabled = true;
         toast(
           mode === "download_only"
@@ -638,6 +828,7 @@ export async function mountYouTubeView(root, { refreshGlobalStatus }) {
               sinkVolRaw !== "" && sinkVolRaw !== undefined ? Number(sinkVolRaw) : null,
             chimes_before: Number(cbRaw || 0),
             chimes_after: Number(caRaw || 0),
+            tags: addTags,
           },
         });
         previewEntries = [];
@@ -784,8 +975,123 @@ export async function mountYouTubeView(root, { refreshGlobalStatus }) {
       } else if (action === "cache-search-btn" || action === "cache-refresh") {
         cacheQuery = root.querySelector("#cache-search")?.value.trim() || "";
         cacheUploader = root.querySelector("#cache-uploader")?.value || "";
+        cacheTag = root.querySelector("#cache-tag")?.value || "";
         selectedCachePaths.clear();
         await loadAll();
+      } else if (action === "cache-tag-selected") {
+        const tracks = (cacheData.tracks || []).filter((t) => selectedCachePaths.has(t.path));
+        if (!tracks.length) return;
+        const picked = await openTagPickerModal({
+          heading: `Tag ${tracks.length} Selected Track${tracks.length === 1 ? "" : "s"}`,
+          subtitle: "Tags are saved in SQLite and shared across Queue, Playlists & Library.",
+          allTags,
+        });
+        if (!picked) return;
+        await api("/api/tags/bulk-assign", {
+          method: "POST",
+          body: {
+            tags: picked,
+            items: tracks.map((t) => ({
+              source_type: "cached",
+              source: t.path,
+              local_path: t.path,
+              title: t.title,
+              uploader: t.uploader || "",
+              video_id: t.video_id || "",
+              media_key: t.media_key || null,
+            })),
+          },
+        });
+        toast(`Tagged ${tracks.length} track(s) with ${picked.map((t) => `#${t}`).join(", ")}`, "success");
+        await loadAll();
+      } else if (action === "tag-add-item") {
+        const target = targetFromButton(el);
+        const picked = await openTagPickerModal({
+          heading: "Add Tags",
+          subtitle: target.title || target.source,
+          allTags,
+          currentTags: target.current_tags,
+        });
+        if (!picked) return;
+        await assignTagsToItem(target, picked);
+        toast(`Added ${picked.map((t) => `#${t}`).join(", ")}`, "success");
+        await loadAll();
+      } else if (action === "tag-remove-item") {
+        await removeTagFromItem(el.dataset.mediaKey, el.dataset.tagId, el.dataset.tagName);
+        toast(`Removed #${el.dataset.tagName}`, "info");
+        await loadAll();
+      } else if (action === "tag-create") {
+        const name = root.querySelector("#tag-new-name")?.value.trim();
+        if (!name) return toast("Enter a tag name", "error");
+        const res = await api("/api/tags", {
+          method: "POST",
+          body: { name },
+        });
+        selectedTagId = res.tag.id;
+        toast(`Created tag #${res.tag.name}`, "success");
+        await loadAll();
+      } else if (action === "tag-select") {
+        selectedTagId = el.dataset.id ? Number(el.dataset.id) : null;
+        await loadAll();
+      } else if (action === "tag-rename") {
+        const currentName = el.dataset.name || "";
+        const nextName = prompt(`Rename tag '#${currentName}':`, currentName);
+        if (!nextName || nextName.trim() === currentName) return;
+        await api(`/api/tags/${el.dataset.id}`, {
+          method: "PATCH",
+          body: { name: nextName.trim() },
+        });
+        toast(`Renamed tag to #${nextName.trim()}`, "success");
+        await loadAll();
+      } else if (action === "tag-delete") {
+        const name = el.dataset.name || "";
+        if (!confirm(`Delete tag '#${name}' from all tracks?`)) return;
+        await api(`/api/tags/${el.dataset.id}`, { method: "DELETE" });
+        toast(`Deleted tag #${name}`, "info");
+        await loadAll();
+      } else if (action === "tag-play" || action === "tag-play-shuffle" || action === "tag-enqueue") {
+        const res = await api(`/api/tags/${el.dataset.id}/play`, {
+          method: "POST",
+          body: {
+            replace_queue: action !== "tag-enqueue",
+            shuffle: action === "tag-play-shuffle",
+            start_playback: action !== "tag-enqueue",
+            source_type: tagSourceFilter || null,
+          },
+        });
+        toast(
+          action === "tag-enqueue"
+            ? `Appended ${res.enqueued_count} track(s) from #${res.tag_name} to queue`
+            : `Playing #${res.tag_name} (${res.enqueued_count} tracks)`,
+          "success"
+        );
+        await loadAll();
+        await refreshGlobalStatus();
+      } else if (action === "tag-filter-apply") {
+        tagItemQuery = root.querySelector("#tag-items-search")?.value.trim() || "";
+        tagSourceFilter = root.querySelector("#tag-items-source")?.value || "";
+        await loadAll();
+      } else if (action === "tag-item-play" || action === "tag-item-enqueue") {
+        const mode = action === "tag-item-play" ? "play_now" : "enqueue";
+        await api("/api/youtube/queue", {
+          method: "POST",
+          body: {
+            mode,
+            items: [
+              {
+                source_type: el.dataset.sourceType || "cached",
+                source: el.dataset.source,
+                local_path: el.dataset.localPath || "",
+                title: el.dataset.title,
+                uploader: el.dataset.uploader || "",
+                video_id: el.dataset.vid || "",
+              },
+            ],
+          },
+        });
+        toast(mode === "play_now" ? `Playing '${el.dataset.title}'` : `Queued '${el.dataset.title}'`, "success");
+        await loadAll();
+        await refreshGlobalStatus();
       } else if (action === "cache-play" || action === "cache-enqueue") {
         const mode = action === "cache-play" ? "play_now" : "enqueue";
         await api("/api/youtube/queue", {
@@ -860,6 +1166,20 @@ export async function mountYouTubeView(root, { refreshGlobalStatus }) {
 
   async function onRootChange(ev) {
     const target = ev.target;
+    if (target.id === "cache-tag" || target.id === "cache-uploader") {
+      cacheQuery = root.querySelector("#cache-search")?.value.trim() || "";
+      cacheUploader = root.querySelector("#cache-uploader")?.value || "";
+      cacheTag = root.querySelector("#cache-tag")?.value || "";
+      selectedCachePaths.clear();
+      await loadAll();
+      return;
+    }
+    if (target.id === "tag-items-source") {
+      tagItemQuery = root.querySelector("#tag-items-search")?.value.trim() || "";
+      tagSourceFilter = target.value || "";
+      await loadAll();
+      return;
+    }
     if (target.id === "cache-select-all") {
       selectedCachePaths.clear();
       if (target.checked) {

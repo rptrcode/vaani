@@ -18,6 +18,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from vaani import (
+    BRAND_NAME,
     DEFAULT_CONFIG_PATH,
     DEFAULT_DATA_DIR,
     PACKAGE_DIR,
@@ -26,7 +27,7 @@ from vaani import (
 )
 from vaani.context import AppContext
 from vaani.db import Database
-from vaani.routers import alexa, local, news, service, youtube
+from vaani.routers import alexa, local, news, service, tags, youtube
 from vaani.services.alarm_scheduler import AlarmScheduler
 from vaani.services.alexa_service import AlexaService
 from vaani.services.config_service import ConfigService
@@ -122,8 +123,8 @@ def create_app(
             ctx.queue_worker.shutdown()
 
     fastapi_app = FastAPI(
-        title="vaani",
-        description="Always-on systemd service & WebUI for Amazon Echo: YouTube/Local Audio, Kids Science News, Alarms/Reminders, and Alexa Control.",
+        title=BRAND_NAME,
+        description="ವಾಣಿ (Vaani) — Always-on systemd service & WebUI for Amazon Echo: YouTube/Local Audio, Kids Science News, Alarms/Reminders, and Alexa Control.",
         version=__version__,
         lifespan=lifespan,
     )
@@ -141,6 +142,7 @@ def create_app(
     fastapi_app.include_router(news.router)
     fastapi_app.include_router(local.router)
     fastapi_app.include_router(alexa.router)
+    fastapi_app.include_router(tags.router)
 
     if STATIC_DIR.exists():
         fastapi_app.mount(

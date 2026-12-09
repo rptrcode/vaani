@@ -9,6 +9,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Query
 
 from vaani.context import AppContext, get_ctx
+from vaani.db import parse_tag_list
 from vaani.schemas import (
     CacheDeleteRequest,
     CachePruneRequest,
@@ -55,10 +56,23 @@ def add_youtube_url(
 ) -> dict[str, Any]:
     """Add a YouTube video or playlist URL to the queue, cache, or a saved playlist."""
     try:
+        initial_tags = parse_tag_list(body.tags)
+
         if body.mode == "download_only":
             downloaded = ctx.youtube_service.download_url_to_cache(
                 body.url, allow_playlist=body.allow_playlist
             )
+            if initial_tags and downloaded:
+                for tr in downloaded:
+                    ctx.db.assign_tags_to_media(
+                        source_type="cached",
+                        source=tr["path"],
+                        local_path=tr["path"],
+                        title=tr["title"],
+                        uploader=tr["uploader"],
+                        video_id=tr["video_id"],
+                        tags=initial_tags,
+                    )
             if body.playlist_id is not None and downloaded:
                 ctx.db.add_playlist_items(
                     body.playlist_id,
@@ -114,6 +128,19 @@ def add_youtube_url(
             for entry in resolved
         ]
 
+        if initial_tags:
+            for qp in queue_payloads:
+                ctx.db.assign_tags_to_media(
+                    source_type=qp["source_type"],
+                    source=qp["source"],
+                    local_path=qp["local_path"],
+                    title=qp["title"],
+                    uploader=qp["uploader"],
+                    video_id=qp["video_id"],
+                    duration_seconds=qp["duration_seconds"],
+                    tags=initial_tags,
+                )
+
         if body.playlist_id is not None:
             ctx.db.add_playlist_items(body.playlist_id, queue_payloads)
 
@@ -128,6 +155,7 @@ def add_youtube_url(
             if ui.get("auto_play_on_enqueue") and not ctx.queue_worker.get_state()["worker_active"]:
                 ctx.queue_worker.start_playback(replay_if_empty=False)
 
+        ctx.db.enrich_media_items(added)
         return {
             "ok": True,
             "mode": body.mode,
@@ -147,6 +175,7 @@ def add_youtube_url(
 @router.get("/queue")
 def get_queue(ctx: AppContext = Depends(get_ctx)) -> dict[str, Any]:
     items = ctx.db.list_queue(include_history=True)
+    ctx.db.enrich_media_items(items)
     return {
         "items": items,
         "playback": ctx.queue_worker.get_state(),
@@ -159,6 +188,19 @@ def add_to_queue(
     ctx: AppContext = Depends(get_ctx),
 ) -> dict[str, Any]:
     payloads = [item.model_dump() for item in body.items]
+    for item in body.items:
+        item_tags = parse_tag_list(item.tags)
+        if item_tags:
+            ctx.db.assign_tags_to_media(
+                source_type=item.source_type,
+                source=item.source,
+                local_path=item.local_path,
+                title=item.title or "",
+                uploader=item.uploader,
+                video_id=item.video_id,
+                duration_seconds=item.duration_seconds,
+                tags=item_tags,
+            )
     if body.mode == "play_now":
         added = ctx.queue_worker.play_now(payloads, replace_queue=False)
     else:
@@ -169,6 +211,7 @@ def add_to_queue(
         ui = ctx.db.get_ui_settings()
         if ui.get("auto_play_on_enqueue") and not ctx.queue_worker.get_state()["worker_active"]:
             ctx.queue_worker.start_playback(replay_if_empty=False)
+    ctx.db.enrich_media_items(added)
     return {
         "ok": True,
         "added": added,
@@ -304,6 +347,7 @@ def get_playlist(playlist_id: int, ctx: AppContext = Depends(get_ctx)) -> dict[s
     pl = ctx.db.get_playlist(playlist_id)
     if pl is None:
         raise HTTPException(status_code=404, detail="Playlist not found.")
+    ctx.db.enrich_media_items(pl.get("items") or [])
     return {"playlist": pl}
 
 
@@ -456,9 +500,10 @@ def play_saved_playlist(
 def list_youtube_cache(
     q: str | None = Query(default=None),
     uploader: str | None = Query(default=None),
+    tag: str | None = Query(default=None),
     ctx: AppContext = Depends(get_ctx),
 ) -> dict[str, Any]:
-    return ctx.youtube_service.list_cache(query=q, uploader=uploader)
+    return ctx.youtube_service.list_cache(query=q, uploader=uploader, tag=tag)
 
 
 @router.post("/cache/delete")

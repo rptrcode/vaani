@@ -79,7 +79,7 @@ def cmd_install(args: argparse.Namespace) -> int:
 
     _run(["systemctl", "--user", "daemon-reload"])
     _run(["systemctl", "--user", "enable", "--now", UNIT_NAME])
-    print(f"\nvaani is installed, enabled on boot, and running at http://localhost:{args.port}")
+    print(f"\nವಾಣಿ (Vaani) is installed, enabled on boot, and running at http://localhost:{args.port}")
     return 0
 
 

@@ -12,7 +12,7 @@ import time
 from datetime import datetime, timezone
 from typing import Any, Callable
 
-from vaani import SERVICE_NAME, __version__
+from vaani import BRAND_NAME, SERVICE_NAME, __version__
 from vaani.core import home_assistant as ha_mod
 
 LOG = logging.getLogger(__name__)
@@ -151,6 +151,7 @@ class ServiceManager:
             state = self._state_override or "running"
             return {
                 "name": SERVICE_NAME,
+                "display_name": BRAND_NAME,
                 "version": __version__,
                 "state": state,
                 "pid": os.getpid(),

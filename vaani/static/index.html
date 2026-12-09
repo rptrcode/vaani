@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Vaani</title>
-  <link rel="stylesheet" href="/static/css/styles.css?v=20261208b" />
+  <title>ವಾಣಿ (Vaani)</title>
+  <link rel="stylesheet" href="/static/css/styles.css?v=20261209b" />
 </head>
 <body>
   <div class="app-shell player-dock-bottom" id="app-shell">
@@ -28,7 +28,7 @@
       <div class="brand">
         <span class="brand-dot" id="global-status-dot"></span>
         <div>
-          <div class="brand-title">Vaani <span style="font-weight:400;opacity:0.75;font-size:0.85em;">ವಾಣಿ</span></div>
+          <div class="brand-title">ವಾಣಿ <span class="brand-roman">(Vaani)</span></div>
           <div class="brand-sub" id="topbar-target">Connecting to service…</div>
         </div>
       </div>
@@ -58,9 +58,9 @@
         <span class="service-pill running" id="service-status-pill" title="Systemd service status">
           ● RUNNING
         </span>
-        <button class="btn btn-secondary btn-xs" id="svc-restart-btn" title="Restart vaani service">↻ Restart</button>
-        <button class="btn btn-danger btn-xs" id="svc-stop-btn" title="Stop vaani service">■ Stop Svc</button>
-        <a href="/docs" target="_blank" rel="noopener" class="btn btn-ghost btn-xs" title="FastAPI OpenAPI Documentation">
+        <button class="btn btn-secondary btn-xs" id="svc-restart-btn" title="Restart ವಾಣಿ (Vaani) service">↻ Restart</button>
+        <button class="btn btn-danger btn-xs" id="svc-stop-btn" title="Stop ವಾಣಿ (Vaani) service">■ Stop Svc</button>
+        <a href="/docs" target="_blank" rel="noopener" class="btn btn-ghost btn-xs" title="ವಾಣಿ (Vaani) FastAPI OpenAPI Documentation">
           API ↗
         </a>
       </div>
@@ -70,7 +70,7 @@
     <div id="service-offline-banner" class="service-banner offline" style="display:none;">
       <div class="service-banner-inner">
         <div>
-          <strong id="offline-banner-title">vaani service is STOPPED / unreachable</strong>
+          <strong id="offline-banner-title">ವಾಣಿ (Vaani) service is STOPPED / unreachable</strong>
           <span id="offline-banner-detail"> — Waiting to reconnect… Start via <code>./vaani-ctl start</code> if manually stopped.</span>
         </div>
         <button class="btn btn-secondary btn-xs" id="offline-retry-btn">↻ Retry Now</button>
@@ -93,7 +93,7 @@
 
     <!-- Active View Container -->
     <main class="main-content" id="view-root">
-      <div class="loading-state">Loading vaani WebUI…</div>
+      <div class="loading-state">Loading ವಾಣಿ (Vaani) WebUI…</div>
     </main>
 
     <!-- Persistent Dockable / Detachable Now Playing Player -->
@@ -134,6 +134,6 @@
   <!-- Toast notifications -->
   <div id="toast-container" class="toast-container" aria-live="polite"></div>
 
-  <script type="module" src="/static/js/app.js?v=20261208b"></script>
+  <script type="module" src="/static/js/app.js?v=20261209b"></script>
 </body>
 </html>

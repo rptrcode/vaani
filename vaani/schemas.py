@@ -34,6 +34,7 @@ class YouTubeAddRequest(BaseModel):
     sink_volume_percent: int | None = Field(default=None, ge=0, le=150)
     chimes_before: int = Field(default=0, ge=0, le=10)
     chimes_after: int = Field(default=0, ge=0, le=10)
+    tags: list[str] = Field(default_factory=list, description="Optional tags to assign to added track(s)")
 
 
 class YouTubeResolveRequest(BaseModel):
@@ -54,6 +55,7 @@ class QueueEnqueueItem(BaseModel):
     sink_volume_percent: int | None = Field(default=None, ge=0, le=150)
     chimes_before: int = Field(default=0, ge=0, le=10)
     chimes_after: int = Field(default=0, ge=0, le=10)
+    tags: list[str] = Field(default_factory=list)
 
 
 class QueueAddRequest(BaseModel):
@@ -414,3 +416,51 @@ class ScheduledAlarmImportRequest(BaseModel):
 
 class AlarmSchedulerToggleRequest(BaseModel):
     enabled: bool
+
+
+# ---------------------------------------------------------------------------
+# Media Tags (YouTube, Cached Music, Playlists & Local Playback)
+# ---------------------------------------------------------------------------
+
+
+class TagCreateRequest(BaseModel):
+    name: str = Field(..., min_length=1, max_length=60)
+    color: str = Field(default="", max_length=32)
+
+
+class TagUpdateRequest(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=60)
+    color: str | None = Field(default=None, max_length=32)
+
+
+class MediaTagTarget(BaseModel):
+    source_type: Literal["youtube", "cached", "local"]
+    source: str = Field(..., min_length=1)
+    title: str = ""
+    uploader: str = ""
+    video_id: str = ""
+    local_path: str = ""
+    duration_seconds: float | None = None
+    media_key: str | None = None
+
+
+class MediaTagAssignRequest(MediaTagTarget):
+    tags: list[str] = Field(..., min_length=1)
+
+
+class MediaTagBulkAssignRequest(BaseModel):
+    items: list[MediaTagTarget] = Field(..., min_length=1)
+    tags: list[str] = Field(..., min_length=1)
+
+
+class MediaTagRemoveRequest(BaseModel):
+    media_key: str = Field(..., min_length=1)
+    tag_id: int | None = None
+    tag_name: str | None = None
+
+
+class TagPlayRequest(BaseModel):
+    replace_queue: bool = True
+    shuffle: bool = False
+    start_playback: bool = True
+    source_type: Literal["youtube", "cached", "local"] | None = None
